@@ -133,23 +133,30 @@ class DeterministicMockModelClient:
             ProviderType.PROMETHEUS: EvidenceSourceType.METRIC,
             ProviderType.TEMPO: EvidenceSourceType.TRACE,
         }
-        actions = [
-            PlannedAction(
-                provider=p,
-                signal_type=signal_map[p],
-                target_services=list(incident.affected_services),
-                reason=f"Collect {signal_map[p].value} telemetry for {services}",
-            )
-            for p in targets
-        ]
-        self._record_usage(t0, tokens=100)
-        return InvestigationPlan(
-            incident_category=category,
-            objectives=[
+        if incident.affected_services:
+            actions = [
+                PlannedAction(
+                    provider=p,
+                    signal_type=signal_map[p],
+                    target_services=list(incident.affected_services),
+                    reason=f"Collect {signal_map[p].value} telemetry for {services}",
+                )
+                for p in targets
+            ]
+            objectives = [
                 f"Inspect error logs for {services}",
                 f"Check latency and error-rate metrics for {services}",
                 f"Examine distributed traces for {services}",
-            ],
+            ]
+        else:
+            actions = []
+            objectives = [
+                "Investigate incident context without registered service scope",
+            ]
+        self._record_usage(t0, tokens=100)
+        return InvestigationPlan(
+            incident_category=category,
+            objectives=objectives,
             target_providers=targets,
             actions=actions,
         )
@@ -185,9 +192,14 @@ class DeterministicMockModelClient:
             )
 
         supporting_ids = [item.evidence_id for item in evidence[:5]]
+        target_label = (
+            ", ".join(incident.affected_services)
+            if incident.affected_services
+            else "unspecified service"
+        )
         hyp = Hypothesis(
             hypothesis_id=f"hyp-primary-iter-{iteration}",
-            statement=f"Degradation in {', '.join(incident.affected_services)} correlates with observed telemetry anomalies",
+            statement=f"Degradation in {target_label} correlates with observed telemetry anomalies",
             rationale=f"Correlated {len(evidence)} evidence items across affected services within the incident window.",
             claim_type=ClaimType.HYPOTHESIS,
             confidence=min(0.85, 0.4 + 0.1 * len(supporting_ids)),
@@ -230,6 +242,8 @@ class DeterministicMockModelClient:
             )
 
         inconclusive = len(state.evidence) == 0
+        if not state.incident.affected_services:
+            notes.append("Incident has zero associated services; telemetry scope is limited.")
         if inconclusive:
             notes.append(
                 "No direct telemetry evidence was collected; investigation is inconclusive."

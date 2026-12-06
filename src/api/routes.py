@@ -133,10 +133,22 @@ async def metrics(request: Request) -> dict[str, int]:
 # ---------------------------------------------------------------------------
 
 
+async def _validate_no_deactivated_services(stores, service_refs: list[str]) -> None:  # type: ignore[no-untyped-def]
+    """Reject associating an incident with a registered-and-deactivated service (UC-004)."""
+    for ref in service_refs:
+        svc = await stores.services.get(ref) or await stores.services.get_by_name(ref)
+        if svc is not None and not svc.active:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=f"Service '{ref}' is deactivated and cannot be associated with new incidents",
+            )
+
+
 @router.post("/v1/incidents", response_model=Incident, status_code=status.HTTP_201_CREATED)
 async def create_incident(payload: CreateIncidentRequest, request: Request) -> Incident:
     """Create a standalone incident (FR-010)."""
     stores = _get_stores(request)
+    await _validate_no_deactivated_services(stores, payload.affected_services)
     inc_id = payload.incident_id or f"inc-{uuid4().hex[:12]}"
     existing = await stores.incidents.get(inc_id)
     if existing is not None:
@@ -204,6 +216,8 @@ async def update_incident(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Incident '{incident_id}' not found",
         )
+    if payload.affected_services is not None:
+        await _validate_no_deactivated_services(stores, payload.affected_services)
     updates = payload.model_dump(exclude_none=True)
     updates["updated_at"] = datetime.now(UTC)
     updated = existing.model_copy(update=updates)
@@ -348,6 +362,28 @@ async def deactivate_service(service_id: str, request: Request) -> ServiceRecord
         "service",
         service_id,
         {"active": "false"},
+    )
+    return updated
+
+
+@router.post("/v1/services/{service_id}/activate", response_model=ServiceRecord)
+async def activate_service(service_id: str, request: Request) -> ServiceRecord:
+    """Reactivate a registered service (UC-004, FR-037)."""
+    stores = _get_stores(request)
+    existing = await stores.services.get(service_id)
+    if existing is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail=f"Service '{service_id}' not found"
+        )
+    updated = existing.model_copy(update={"active": True, "updated_at": datetime.now(UTC)})
+    await stores.services.save(updated)
+    await _audit(
+        request,
+        AuditActionType.SERVICE_MODIFIED,
+        "user",
+        "service",
+        service_id,
+        {"active": "true"},
     )
     return updated
 

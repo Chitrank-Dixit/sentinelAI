@@ -594,3 +594,38 @@ class TestMilestone2EngineLifecycle:
         assert persisted_incident is not None
         assert persisted_incident.status == IncidentStatus.INVESTIGATING
         assert persisted_incident.status not in {IncidentStatus.RESOLVED, IncidentStatus.CLOSED}
+
+    async def test_zero_service_investigation_completes_inconclusive_with_uncertainty_note(
+        self,
+        store_bundle: InMemoryStoreBundle,
+        mock_provider_registry: ProviderRegistry,
+        mock_model: DeterministicMockModelClient,
+        default_limits: ExecutionLimits,
+        sample_incident: IncidentContext,
+    ) -> None:
+        """TC-M3-05: Zero-service incident completes INCONCLUSIVE with empty plan.actions and uncertainty note."""
+        zero_svc_incident = sample_incident.model_copy(
+            update={"incident_id": "inc-zero-svc-engine", "affected_services": []}
+        )
+        runner = InvestigationRunner(
+            store=store_bundle.investigations,
+            providers=mock_provider_registry,
+            model=mock_model,
+            limits=default_limits,
+        )
+        await runner.start_investigation(
+            CreateInvestigationRequest(
+                incident=zero_svc_incident,
+                investigation_id="inv-zero-svc-001",
+            )
+        )
+        final_state = await runner.wait_for_completion("inv-zero-svc-001")
+
+        assert final_state.status == InvestigationStatus.INCONCLUSIVE
+        assert final_state.plan is not None
+        assert final_state.plan.actions == []
+        assert final_state.report is not None
+        assert any(
+            "zero associated services" in note.lower()
+            for note in final_state.report.uncertainty_notes
+        )

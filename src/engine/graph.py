@@ -1,8 +1,8 @@
 """LangGraph investigation workflow definition (SPEC-001 §7.1, SPEC-002 §8)."""
 
+import time
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
-import time
 from typing import TypedDict
 
 from langgraph.graph import END, START, StateGraph

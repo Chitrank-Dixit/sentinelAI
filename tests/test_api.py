@@ -129,13 +129,25 @@ class TestInvestigationAPI:
             assert cancel_resp.status_code == 200
             assert cancel_resp.json()["status"] == InvestigationStatus.CANCELLED
 
-            # Cancelling again in terminal state returns 409 Conflict
+            # TC-M3-08: Cancelling again in CANCELLED state is idempotent (200 OK)
             second_cancel = await client.post("/v1/investigations/inv-test-001/cancel")
-            assert second_cancel.status_code == 409
+            assert second_cancel.status_code == 200
+            assert second_cancel.json()["status"] == InvestigationStatus.CANCELLED
 
             # Resume from cancelled returns 202 Accepted
             resume_resp = await client.post("/v1/investigations/inv-test-001/resume")
             assert resume_resp.status_code == 202
+
+            # Wait for completion and verify TC-M3-09: cancelling COMPLETED returns 409 Conflict
+            for _ in range(30):
+                get_resp = await client.get("/v1/investigations/inv-test-001")
+                if get_resp.json()["status"] == InvestigationStatus.COMPLETED:
+                    break
+                await asyncio.sleep(0.02)
+            assert get_resp.json()["status"] == InvestigationStatus.COMPLETED
+
+            completed_cancel = await client.post("/v1/investigations/inv-test-001/cancel")
+            assert completed_cancel.status_code == 409
 
     async def test_human_review_submission_and_invalid_status_conflict(
         self,
@@ -349,3 +361,86 @@ class TestInvestigationAPI:
             assert body["status"] == "degraded"
             assert body["dependencies"][0]["status"] == "unhealthy"
             assert "refused" in body["dependencies"][0]["detail"]
+
+    @pytest.mark.parametrize("decision", ["accepted", "rejected"])
+    async def test_waiting_for_review_accept_or_reject_transitions_to_completed(
+        self,
+        api_client: httpx.AsyncClient,
+        store_bundle: InMemoryStoreBundle,
+        sample_incident: IncidentContext,
+        decision: str,
+    ) -> None:
+        """TC-M3-06: WAITING_FOR_REVIEW transitions to COMPLETED on accepted/rejected."""
+        from src.schemas.investigation import InvestigationState
+
+        waiting_state = InvestigationState(
+            investigation_id=f"inv-wait-{decision}",
+            incident=sample_incident,
+            status=InvestigationStatus.WAITING_FOR_REVIEW,
+        )
+        await store_bundle.investigations.save(waiting_state)
+
+        resp = await api_client.post(
+            f"/v1/investigations/inv-wait-{decision}/review",
+            json={
+                "reviewer": "sre-oncall@example.com",
+                "decision": decision,
+                "comment": f"Decision: {decision}",
+            },
+        )
+        assert resp.status_code == 200
+        body = resp.json()
+        assert body["status"] == InvestigationStatus.COMPLETED
+        assert len(body["reviews"]) == 1
+        assert body["reviews"][0]["decision"] == decision
+
+    async def test_waiting_for_review_needs_more_investigation_produces_v2(
+        self,
+        api_client: httpx.AsyncClient,
+        store_bundle: InMemoryStoreBundle,
+        sample_request: CreateInvestigationRequest,
+    ) -> None:
+        """TC-M3-07: WAITING_FOR_REVIEW transitions to RUNNING and produces v2 on needs_more_investigation."""
+        create_resp = await api_client.post(
+            "/v1/investigations",
+            json=sample_request.model_dump(mode="json"),
+        )
+        assert create_resp.status_code == 202
+
+        for _ in range(30):
+            get_resp = await api_client.get("/v1/investigations/inv-test-001")
+            if get_resp.json()["status"] == InvestigationStatus.COMPLETED:
+                break
+            await asyncio.sleep(0.01)
+
+        # Put the completed investigation (with report v1) into WAITING_FOR_REVIEW
+        state = await store_bundle.investigations.get("inv-test-001")
+        assert state is not None
+        assert state.report is not None
+        assert state.report.version == 1
+        await store_bundle.investigations.save(
+            state.model_copy(update={"status": InvestigationStatus.WAITING_FOR_REVIEW})
+        )
+
+        review_resp = await api_client.post(
+            "/v1/investigations/inv-test-001/review",
+            json={
+                "reviewer": "sre-oncall@example.com",
+                "decision": "needs_more_investigation",
+                "report_version": 1,
+                "comment": "Check downstream pool saturation.",
+            },
+        )
+        assert review_resp.status_code == 200
+        assert review_resp.json()["status"] == InvestigationStatus.RUNNING
+
+        for _ in range(30):
+            final_resp = await api_client.get("/v1/investigations/inv-test-001")
+            if final_resp.json()["status"] == InvestigationStatus.COMPLETED:
+                break
+            await asyncio.sleep(0.01)
+
+        final_body = final_resp.json()
+        assert final_body["status"] == InvestigationStatus.COMPLETED
+        assert final_body["report"]["version"] == 2
+        assert len(final_body["report_versions"]) == 2

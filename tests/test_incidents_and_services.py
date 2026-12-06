@@ -131,6 +131,27 @@ class TestIncidentCRUDAndLifecycle:
         )
         assert invalid.status_code == 409
 
+    async def test_zero_service_incident_creation_succeeds(
+        self, m2_client: httpx.AsyncClient
+    ) -> None:
+        """TC-M3-04: Creating an incident with affected_services=[] succeeds (201)."""
+        resp = await m2_client.post(
+            "/v1/incidents",
+            json={
+                "incident_id": "inc-zero-svc-001",
+                "title": "Unknown external network degradation",
+                "time_window": {
+                    "start_time": "2026-12-05T10:00:00Z",
+                    "end_time": "2026-12-05T10:30:00Z",
+                },
+                "affected_services": [],
+            },
+        )
+        assert resp.status_code == 201
+        body = resp.json()
+        assert body["incident_id"] == "inc-zero-svc-001"
+        assert body["affected_services"] == []
+
     async def test_list_incident_investigations(
         self,
         m2_client: httpx.AsyncClient,
@@ -201,6 +222,67 @@ class TestServiceRegistryAndTelemetryQueries:
 
         all_list = await m2_client.get("/v1/services")
         assert len(all_list.json()) == 1
+
+        # TC-M3-03: POST /v1/incidents and PATCH /v1/incidents/{id} return 409 for deactivated service
+        inc_create_conflict = await m2_client.post(
+            "/v1/incidents",
+            json={
+                "incident_id": "inc-deact-svc-001",
+                "title": "Incident on deactivated service",
+                "time_window": {
+                    "start_time": "2026-12-05T10:00:00Z",
+                    "end_time": "2026-12-05T10:30:00Z",
+                },
+                "affected_services": ["svc-checkout"],
+            },
+        )
+        assert inc_create_conflict.status_code == 409
+
+        valid_inc = await m2_client.post(
+            "/v1/incidents",
+            json={
+                "incident_id": "inc-deact-svc-002",
+                "title": "Incident with no service yet",
+                "time_window": {
+                    "start_time": "2026-12-05T10:00:00Z",
+                    "end_time": "2026-12-05T10:30:00Z",
+                },
+                "affected_services": [],
+            },
+        )
+        assert valid_inc.status_code == 201
+
+        inc_patch_conflict = await m2_client.patch(
+            "/v1/incidents/inc-deact-svc-002",
+            json={"affected_services": ["checkout-api"]},
+        )
+        assert inc_patch_conflict.status_code == 409
+
+        # TC-M3-01: Reactivate service -> 200, active=True, audit event emitted
+        act_resp = await m2_client.post("/v1/services/svc-checkout/activate")
+        assert act_resp.status_code == 200
+        assert act_resp.json()["active"] is True
+
+        audit_resp = await m2_client.get("/v1/audit-events")
+        assert audit_resp.status_code == 200
+        assert any(
+            ev["action"] == "service_modified"
+            and ev["resource_id"] == "svc-checkout"
+            and ev["details"].get("active") == "true"
+            for ev in audit_resp.json()
+        )
+
+        # After reactivation, associating incident succeeds
+        inc_patch_ok = await m2_client.patch(
+            "/v1/incidents/inc-deact-svc-002",
+            json={"affected_services": ["checkout-api"]},
+        )
+        assert inc_patch_ok.status_code == 200
+        assert inc_patch_ok.json()["affected_services"] == ["checkout-api"]
+
+        # TC-M3-02: Activating a missing service returns 404
+        missing_act = await m2_client.post("/v1/services/missing-svc/activate")
+        assert missing_act.status_code == 404
 
     def test_build_service_query_uses_telemetry_identifiers_and_defaults(
         self, sample_incident: IncidentContext

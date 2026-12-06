@@ -5,7 +5,7 @@
 | Document ID | SPEC-002 |
 | Document Name | Software Requirements Specification |
 | Project | SentinelAI |
-| Version | 1.0 |
+| Version | 1.1 |
 | Status | Initial Specification |
 | Classification | Foundational Engineering Specification |
 | Parent Specification | SPEC-001 |
@@ -221,7 +221,7 @@ The service registry provides application context for incident investigations.
 
 | ID | Requirement | Priority |
 |---|---|---|
-| FR-030 | An administrator MUST be able to register a service. | P0 |
+| FR-030 | An administrator or engineer MUST be able to register a service. | P0 |
 | FR-031 | Each service MUST have a unique identifier. | P0 |
 | FR-032 | A service MUST support a name and description. | P0 |
 | FR-033 | A service MUST support environment identification. | P0 |
@@ -1020,6 +1020,7 @@ If a requirement is ambiguous, the agent must identify the ambiguity and request
 | Version | Date | Description |
 |---|---|---|
 | 1.0 | 2026-12-06 | Initial Software Requirements Specification |
+| 1.1 | 2026-12-06 | Aligned FR-030 actor scope with SPEC-003 UC-004 |
 
 ---
 

@@ -215,8 +215,10 @@ class InvestigationRunner:
         return state
 
     async def cancel_investigation(self, investigation_id: str) -> InvestigationState:
-        """Cooperatively cancel a running, queued, or pending investigation."""
+        """Cooperatively cancel a running, queued, or pending investigation (idempotent on CANCELLED)."""
         state = await self.get_investigation(investigation_id)
+        if state.status == InvestigationStatus.CANCELLED:
+            return state
         try:
             validate_investigation_transition(state.status, InvestigationStatus.CANCELLED)
         except InvalidTransitionError as exc:
@@ -317,8 +319,17 @@ class InvestigationRunner:
             if state.report is not None
             else None
         )
+        next_status = state.status
+        if state.status == InvestigationStatus.WAITING_FOR_REVIEW and review.decision in {
+            ReviewDecision.ACCEPTED,
+            ReviewDecision.REJECTED,
+        }:
+            validate_investigation_transition(state.status, InvestigationStatus.COMPLETED)
+            next_status = InvestigationStatus.COMPLETED
+
         updated = state.model_copy(
             update={
+                "status": next_status,
                 "report": updated_report,
                 "reviews": [*state.reviews, review],
                 "updated_at": datetime.now(UTC),

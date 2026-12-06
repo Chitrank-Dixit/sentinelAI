@@ -193,7 +193,7 @@ class TestIncidentAndStateSchemas:
         assert ctx.affected_services == ["checkout-api", "payment-svc"]
 
     def test_incident_context_rejects_blank_services(self, sample_time_window: TimeWindow) -> None:
-        with pytest.raises(ValidationError, match="at least one non-empty value"):
+        with pytest.raises(ValidationError, match="affected_services entries must not be blank"):
             IncidentContext(
                 incident_id="inc-1",
                 title="Latency spike",

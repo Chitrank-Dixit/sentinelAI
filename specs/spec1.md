@@ -5,11 +5,11 @@
 | Document ID | SPEC-001 |
 | Document Name | Product Vision and Scope |
 | Project | SentinelAI |
-| Version | 1.0 |
+| Version | 1.1 |
 | Status | Draft |
 | Classification | Foundational Product Specification |
 | Owner | SentinelAI Project |
-| Last Updated | 2026-12-05 |
+| Last Updated | 2026-12-06 |
 
 ---
 
@@ -451,7 +451,7 @@ The following conditions must hold:
 
 This document establishes product direction but does not define detailed implementation behavior.
 
-The following documents must elaborate on it:
+The canonical subsequent specification index is maintained in `SPEC-002 §22` (`SPEC-004` through `SPEC-020`). The initial summary table below is superseded by `SPEC-002 §22` where numbering differs:
 
 | Specification | Responsibility |
 |---|---|
@@ -487,6 +487,7 @@ Each approved revision must update the document version and change history.
 | Version | Date | Description |
 |---|---|---|
 | 1.0 | 2026-12-05 | Initial product vision and scope draft |
+| 1.1 | 2026-12-06 | Noted canonical SPEC-004–SPEC-020 index in SPEC-002 §22 |
 
 ---
 

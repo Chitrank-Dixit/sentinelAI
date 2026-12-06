@@ -76,10 +76,12 @@ class TimeWindow(BaseModel):
         return self
 
 
-def _clean_non_empty_list(values: list[str], field_name: str) -> list[str]:
+def _clean_service_list(values: list[str]) -> list[str]:
+    if not values:
+        return []
     cleaned = [s.strip() for s in values if s.strip()]
     if not cleaned:
-        raise ValueError(f"{field_name} must contain at least one non-empty value")
+        raise ValueError("affected_services entries must not be blank")
     return list(dict.fromkeys(cleaned))
 
 
@@ -94,7 +96,7 @@ class Incident(BaseModel):
     severity: IncidentSeverity = Field(default=IncidentSeverity.HIGH)
     status: IncidentStatus = Field(default=IncidentStatus.OPEN)
     time_window: TimeWindow
-    affected_services: list[str] = Field(..., min_length=1, max_length=50)
+    affected_services: list[str] = Field(default_factory=list, max_length=50)
     tags: list[str] = Field(default_factory=list, max_length=30)
     metadata: dict[str, str] = Field(default_factory=dict)
     created_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
@@ -108,7 +110,7 @@ class Incident(BaseModel):
     @field_validator("affected_services")
     @classmethod
     def validate_services(cls, v: list[str]) -> list[str]:
-        return _clean_non_empty_list(v, "affected_services")
+        return _clean_service_list(v)
 
 
 class CreateIncidentRequest(BaseModel):
@@ -121,7 +123,7 @@ class CreateIncidentRequest(BaseModel):
     description: str = Field(default="", max_length=4096)
     severity: IncidentSeverity = Field(default=IncidentSeverity.HIGH)
     time_window: TimeWindow
-    affected_services: list[str] = Field(..., min_length=1, max_length=50)
+    affected_services: list[str] = Field(default_factory=list, max_length=50)
     tags: list[str] = Field(default_factory=list, max_length=30)
     metadata: dict[str, str] = Field(default_factory=dict)
 
@@ -133,7 +135,7 @@ class CreateIncidentRequest(BaseModel):
     @field_validator("affected_services")
     @classmethod
     def validate_services(cls, v: list[str]) -> list[str]:
-        return _clean_non_empty_list(v, "affected_services")
+        return _clean_service_list(v)
 
 
 class UpdateIncidentRequest(BaseModel):
@@ -144,7 +146,7 @@ class UpdateIncidentRequest(BaseModel):
     title: str | None = Field(default=None, min_length=1, max_length=256)
     description: str | None = Field(default=None, max_length=4096)
     severity: IncidentSeverity | None = Field(default=None)
-    affected_services: list[str] | None = Field(default=None, min_length=1, max_length=50)
+    affected_services: list[str] | None = Field(default=None, max_length=50)
     tags: list[str] | None = Field(default=None, max_length=30)
     metadata: dict[str, str] | None = Field(default=None)
 
@@ -158,7 +160,7 @@ class UpdateIncidentRequest(BaseModel):
     def validate_services(cls, v: list[str] | None) -> list[str] | None:
         if v is None:
             return None
-        return _clean_non_empty_list(v, "affected_services")
+        return _clean_service_list(v)
 
 
 class IncidentTransitionRequest(BaseModel):
@@ -190,7 +192,7 @@ class IncidentContext(BaseModel):
     title: str = Field(..., min_length=1, max_length=256)
     description: str = Field(default="", max_length=4096)
     severity: IncidentSeverity = Field(default=IncidentSeverity.HIGH)
-    affected_services: list[str] = Field(..., min_length=1, max_length=50)
+    affected_services: list[str] = Field(default_factory=list, max_length=50)
     time_window: TimeWindow
     metadata: dict[str, str] = Field(default_factory=dict)
 
@@ -202,7 +204,7 @@ class IncidentContext(BaseModel):
     @field_validator("affected_services")
     @classmethod
     def validate_services(cls, v: list[str]) -> list[str]:
-        return _clean_non_empty_list(v, "affected_services")
+        return _clean_service_list(v)
 
     @classmethod
     def from_incident(cls, incident: Incident) -> "IncidentContext":
