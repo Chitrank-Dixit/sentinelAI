@@ -2,19 +2,54 @@
 
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from uuid import uuid4
 
 import uvicorn
 from fastapi import FastAPI
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from src.api.routes import router
 from src.config import AppConfig
 from src.engine.runner import InvestigationRunner
 from src.llm.client import DeterministicMockModelClient, ModelClient
-from src.logging_config import configure_logging
+from src.logging_config import configure_logging, reset_correlation_id, set_correlation_id
 from src.persistence.database import DatabaseManager, SqlStoreBundle
 from src.persistence.memory import InMemoryStoreBundle
 from src.providers.registry import ProviderRegistry
 from src.schemas.integrations import ModelProviderView
+
+
+class CorrelationIdMiddleware:
+    """Pure ASGI middleware propagating X-Correlation-ID without buffering SSE streams."""
+
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+
+        headers = {k.lower(): v for k, v in scope.get("headers", [])}
+        raw_id = headers.get(b"x-correlation-id") or headers.get(b"x-request-id")
+        corr_id = (
+            raw_id.decode("latin-1").strip()
+            if raw_id and raw_id.strip()
+            else f"req-{uuid4().hex[:12]}"
+        )
+        token = set_correlation_id(corr_id)
+
+        async def send_with_correlation(message: Message) -> None:
+            if message["type"] == "http.response.start":
+                resp_headers = list(message.get("headers", []))
+                resp_headers.append((b"x-correlation-id", corr_id.encode("latin-1")))
+                message = {**message, "headers": resp_headers}
+            await send(message)
+
+        try:
+            await self.app(scope, receive, send_with_correlation)
+        finally:
+            reset_correlation_id(token)
 
 
 def create_app(
@@ -80,6 +115,7 @@ def create_app(
         version=resolved_config.version,
         lifespan=lifespan,
     )
+    app.add_middleware(CorrelationIdMiddleware)
     app.include_router(router)
     return app
 

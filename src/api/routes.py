@@ -1,12 +1,13 @@
 """HTTP REST and Server-Sent Events endpoints for SentinelAI (SPEC-002)."""
 
 import asyncio
+import hmac
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime
 from typing import Annotated
 from uuid import uuid4
 
-from fastapi import APIRouter, Header, HTTPException, Query, Request, Response, status
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, Response, status
 from fastapi.responses import PlainTextResponse, StreamingResponse
 
 from src.engine.guardrails import InvalidTransitionError, validate_incident_transition
@@ -15,8 +16,11 @@ from src.engine.runner import (
     InvestigationNotFoundError,
     InvestigationRunner,
 )
+from src.eval.runner import evaluate_scenario
+from src.eval.scenarios import get_builtin_scenarios
 from src.providers.registry import ProviderRegistry
 from src.schemas.audit import AuditActionType, AuditEvent
+from src.schemas.evaluation import EvaluationResult, RunEvaluationRequest
 from src.schemas.evidence import EvidenceItem, EvidenceSourceType, ProviderType
 from src.schemas.incident import (
     CreateIncidentRequest,
@@ -38,14 +42,37 @@ from src.schemas.integrations import (
     ProviderConnectivityResult,
     SystemHealthResponse,
 )
-from src.schemas.investigation import InvestigationState, InvestigationStatus, RCAReport
+from src.schemas.investigation import (
+    InvestigationEvent,
+    InvestigationState,
+    InvestigationStatus,
+    RCAReport,
+)
 from src.schemas.service import (
     CreateServiceRequest,
     ServiceRecord,
     UpdateServiceRequest,
 )
 
+
+async def verify_internal_token(
+    request: Request,
+    x_internal_token: str | None = Header(default=None, alias="X-Internal-Token"),
+) -> None:
+    """Enforce X-Internal-Token on /v1/* routes when SENTINEL_INTERNAL_TOKEN is configured."""
+    cfg = request.app.state.config
+    if cfg.internal_token is None:
+        return
+    expected = cfg.internal_token.get_secret_value()
+    if not x_internal_token or not hmac.compare_digest(x_internal_token, expected):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid or missing X-Internal-Token",
+        )
+
+
 router = APIRouter()
+v1_router = APIRouter(dependencies=[Depends(verify_internal_token)])
 
 
 def _get_runner(request: Request) -> InvestigationRunner:
@@ -144,7 +171,7 @@ async def _validate_no_deactivated_services(stores, service_refs: list[str]) -> 
             )
 
 
-@router.post("/v1/incidents", response_model=Incident, status_code=status.HTTP_201_CREATED)
+@v1_router.post("/v1/incidents", response_model=Incident, status_code=status.HTTP_201_CREATED)
 async def create_incident(payload: CreateIncidentRequest, request: Request) -> Incident:
     """Create a standalone incident (FR-010)."""
     stores = _get_stores(request)
@@ -178,7 +205,7 @@ async def create_incident(payload: CreateIncidentRequest, request: Request) -> I
     return incident
 
 
-@router.get("/v1/incidents", response_model=list[Incident])
+@v1_router.get("/v1/incidents", response_model=list[Incident])
 async def list_incidents(
     request: Request,
     incident_status: Annotated[IncidentStatus | None, Query(alias="status")] = None,
@@ -191,7 +218,7 @@ async def list_incidents(
     return await stores.incidents.list_filtered(filters)
 
 
-@router.get("/v1/incidents/{incident_id}", response_model=Incident)
+@v1_router.get("/v1/incidents/{incident_id}", response_model=Incident)
 async def get_incident(incident_id: str, request: Request) -> Incident:
     """Get a single incident by ID."""
     stores = _get_stores(request)
@@ -204,7 +231,7 @@ async def get_incident(incident_id: str, request: Request) -> Incident:
     return incident
 
 
-@router.patch("/v1/incidents/{incident_id}", response_model=Incident)
+@v1_router.patch("/v1/incidents/{incident_id}", response_model=Incident)
 async def update_incident(
     incident_id: str, payload: UpdateIncidentRequest, request: Request
 ) -> Incident:
@@ -226,7 +253,7 @@ async def update_incident(
     return updated
 
 
-@router.post("/v1/incidents/{incident_id}/transition", response_model=Incident)
+@v1_router.post("/v1/incidents/{incident_id}/transition", response_model=Incident)
 async def transition_incident(
     incident_id: str, payload: IncidentTransitionRequest, request: Request
 ) -> Incident:
@@ -262,7 +289,9 @@ async def transition_incident(
     return updated
 
 
-@router.get("/v1/incidents/{incident_id}/investigations", response_model=list[InvestigationState])
+@v1_router.get(
+    "/v1/incidents/{incident_id}/investigations", response_model=list[InvestigationState]
+)
 async def list_incident_investigations(
     incident_id: str, request: Request
 ) -> list[InvestigationState]:
@@ -276,7 +305,7 @@ async def list_incident_investigations(
 # ---------------------------------------------------------------------------
 
 
-@router.post("/v1/services", response_model=ServiceRecord, status_code=status.HTTP_201_CREATED)
+@v1_router.post("/v1/services", response_model=ServiceRecord, status_code=status.HTTP_201_CREATED)
 async def register_service(payload: CreateServiceRequest, request: Request) -> ServiceRecord:
     """Register a service with telemetry identifiers (FR-030)."""
     stores = _get_stores(request)
@@ -304,7 +333,7 @@ async def register_service(payload: CreateServiceRequest, request: Request) -> S
     return record
 
 
-@router.get("/v1/services", response_model=list[ServiceRecord])
+@v1_router.get("/v1/services", response_model=list[ServiceRecord])
 async def list_services(
     request: Request, active_only: bool = Query(default=False)
 ) -> list[ServiceRecord]:
@@ -313,7 +342,7 @@ async def list_services(
     return await stores.services.list_all(active_only=active_only)
 
 
-@router.get("/v1/services/{service_id}", response_model=ServiceRecord)
+@v1_router.get("/v1/services/{service_id}", response_model=ServiceRecord)
 async def get_service(service_id: str, request: Request) -> ServiceRecord:
     """Get a registered service by ID."""
     stores = _get_stores(request)
@@ -325,7 +354,7 @@ async def get_service(service_id: str, request: Request) -> ServiceRecord:
     return svc
 
 
-@router.patch("/v1/services/{service_id}", response_model=ServiceRecord)
+@v1_router.patch("/v1/services/{service_id}", response_model=ServiceRecord)
 async def update_service(
     service_id: str, payload: UpdateServiceRequest, request: Request
 ) -> ServiceRecord:
@@ -344,7 +373,7 @@ async def update_service(
     return updated
 
 
-@router.post("/v1/services/{service_id}/deactivate", response_model=ServiceRecord)
+@v1_router.post("/v1/services/{service_id}/deactivate", response_model=ServiceRecord)
 async def deactivate_service(service_id: str, request: Request) -> ServiceRecord:
     """Deactivate a registered service (FR-036)."""
     stores = _get_stores(request)
@@ -366,7 +395,7 @@ async def deactivate_service(service_id: str, request: Request) -> ServiceRecord
     return updated
 
 
-@router.post("/v1/services/{service_id}/activate", response_model=ServiceRecord)
+@v1_router.post("/v1/services/{service_id}/activate", response_model=ServiceRecord)
 async def activate_service(service_id: str, request: Request) -> ServiceRecord:
     """Reactivate a registered service (UC-004, FR-037)."""
     stores = _get_stores(request)
@@ -393,7 +422,7 @@ async def activate_service(service_id: str, request: Request) -> ServiceRecord:
 # ---------------------------------------------------------------------------
 
 
-@router.post(
+@v1_router.post(
     "/v1/investigations",
     response_model=InvestigationState,
     status_code=status.HTTP_202_ACCEPTED,
@@ -412,7 +441,7 @@ async def create_investigation(
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
 
 
-@router.get("/v1/investigations/{investigation_id}", response_model=InvestigationState)
+@v1_router.get("/v1/investigations/{investigation_id}", response_model=InvestigationState)
 async def get_investigation(investigation_id: str, request: Request) -> InvestigationState:
     """Retrieve the current state and RCA report of an investigation."""
     runner = _get_runner(request)
@@ -422,7 +451,7 @@ async def get_investigation(investigation_id: str, request: Request) -> Investig
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
 
 
-@router.get("/v1/investigations/{investigation_id}/evidence", response_model=list[EvidenceItem])
+@v1_router.get("/v1/investigations/{investigation_id}/evidence", response_model=list[EvidenceItem])
 async def get_investigation_evidence(
     investigation_id: str,
     request: Request,
@@ -447,7 +476,7 @@ async def get_investigation_evidence(
     return items
 
 
-@router.get("/v1/investigations/{investigation_id}/report", response_model=RCAReport)
+@v1_router.get("/v1/investigations/{investigation_id}/report", response_model=RCAReport)
 async def get_investigation_report(
     investigation_id: str,
     request: Request,
@@ -470,7 +499,7 @@ async def get_investigation_report(
     return state.report
 
 
-@router.post("/v1/investigations/{investigation_id}/cancel", response_model=InvestigationState)
+@v1_router.post("/v1/investigations/{investigation_id}/cancel", response_model=InvestigationState)
 async def cancel_investigation(investigation_id: str, request: Request) -> InvestigationState:
     """Cancel an active investigation."""
     runner = _get_runner(request)
@@ -482,7 +511,7 @@ async def cancel_investigation(investigation_id: str, request: Request) -> Inves
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
 
 
-@router.post(
+@v1_router.post(
     "/v1/investigations/{investigation_id}/resume",
     response_model=InvestigationState,
     status_code=status.HTTP_202_ACCEPTED,
@@ -498,7 +527,7 @@ async def resume_investigation(investigation_id: str, request: Request) -> Inves
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
 
 
-@router.post("/v1/investigations/{investigation_id}/review", response_model=InvestigationState)
+@v1_router.post("/v1/investigations/{investigation_id}/review", response_model=InvestigationState)
 async def review_investigation(
     investigation_id: str,
     feedback: HumanReviewFeedback,
@@ -514,7 +543,7 @@ async def review_investigation(
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
 
 
-@router.get("/v1/investigations/{investigation_id}/events")
+@v1_router.get("/v1/investigations/{investigation_id}/events")
 async def stream_investigation_events(
     investigation_id: str,
     request: Request,
@@ -580,18 +609,36 @@ async def stream_investigation_events(
     return StreamingResponse(event_stream(), media_type="text/event-stream")
 
 
+@v1_router.get(
+    "/v1/investigations/{investigation_id}/events/replay",
+    response_model=list[InvestigationEvent],
+)
+async def replay_investigation_events(
+    investigation_id: str,
+    request: Request,
+    since_seq: int = Query(default=0, ge=0),
+) -> list[InvestigationEvent]:
+    """Return buffered investigation events with sequence_id > since_seq (ADR-003)."""
+    runner = _get_runner(request)
+    try:
+        await runner.get_investigation(investigation_id)
+    except InvestigationNotFoundError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    return runner.get_events_since(investigation_id, since_seq)
+
+
 # ---------------------------------------------------------------------------
 # Integrations & Audit Log
 # ---------------------------------------------------------------------------
 
 
-@router.get("/v1/integrations/observability", response_model=list[ObservabilityProviderView])
+@v1_router.get("/v1/integrations/observability", response_model=list[ObservabilityProviderView])
 async def list_observability_integrations(request: Request) -> list[ObservabilityProviderView]:
     """List observability provider configurations with secrets masked (SR-002)."""
     return _get_providers(request).list_views()
 
 
-@router.put(
+@v1_router.put(
     "/v1/integrations/observability/{provider}",
     response_model=ObservabilityProviderView,
 )
@@ -614,7 +661,7 @@ async def update_observability_integration(
     return view
 
 
-@router.post(
+@v1_router.post(
     "/v1/integrations/observability/{provider}/test",
     response_model=ProviderConnectivityResult,
 )
@@ -626,14 +673,14 @@ async def test_observability_integration(
     return await _get_providers(request).test_connectivity(provider)
 
 
-@router.get("/v1/integrations/model", response_model=ModelProviderView)
+@v1_router.get("/v1/integrations/model", response_model=ModelProviderView)
 async def get_model_integration(request: Request) -> ModelProviderView:
     """Return active LLM configuration with API key masked (SR-002)."""
     cfg = request.app.state.model_config_view
     return cfg
 
 
-@router.put("/v1/integrations/model", response_model=ModelProviderView)
+@v1_router.put("/v1/integrations/model", response_model=ModelProviderView)
 async def update_model_integration(
     payload: ModelProviderInput, request: Request
 ) -> ModelProviderView:
@@ -659,7 +706,7 @@ async def update_model_integration(
     return view
 
 
-@router.post("/v1/integrations/model/test", response_model=ProviderConnectivityResult)
+@v1_router.post("/v1/integrations/model/test", response_model=ProviderConnectivityResult)
 async def test_model_integration(request: Request) -> ProviderConnectivityResult:
     """Test connectivity to the active LLM client."""
     model = request.app.state.model_client
@@ -671,10 +718,55 @@ async def test_model_integration(request: Request) -> ProviderConnectivityResult
     )
 
 
-@router.get("/v1/audit-events", response_model=list[AuditEvent])
+@v1_router.get("/v1/audit-events", response_model=list[AuditEvent])
 async def list_audit_events(
     request: Request, limit: int = Query(default=100, ge=1, le=500)
 ) -> list[AuditEvent]:
     """List recent audit events."""
     stores = _get_stores(request)
     return await stores.audit.list_recent(limit=limit)
+
+
+@v1_router.post("/v1/evaluations/run", response_model=list[EvaluationResult])
+async def run_evaluations(
+    request: Request,
+    payload: RunEvaluationRequest | None = None,
+) -> list[EvaluationResult]:
+    """Execute built-in synthetic evaluation scenarios and persist results (UC-017)."""
+    stores = _get_stores(request)
+    scenarios = get_builtin_scenarios()
+    if payload is not None and payload.scenario_id is not None:
+        scenarios = [s for s in scenarios if s.scenario_id == payload.scenario_id]
+        if not scenarios:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=f"Evaluation scenario '{payload.scenario_id}' not found",
+            )
+
+    results: list[EvaluationResult] = []
+    for scenario in scenarios:
+        res = await evaluate_scenario(scenario, store=stores.evaluations)
+        results.append(res)
+
+    await _audit(
+        request,
+        AuditActionType.EVALUATION_RUN,
+        "admin",
+        "evaluation",
+        payload.scenario_id if payload and payload.scenario_id else "all",
+        {"count": str(len(results))},
+    )
+    return results
+
+
+@v1_router.get("/v1/evaluations", response_model=list[EvaluationResult])
+async def list_evaluations(
+    request: Request,
+    scenario_id: str | None = Query(default=None),
+) -> list[EvaluationResult]:
+    """List persisted synthetic evaluation results."""
+    stores = _get_stores(request)
+    return await stores.evaluations.list_results(scenario_id=scenario_id)
+
+
+router.include_router(v1_router)

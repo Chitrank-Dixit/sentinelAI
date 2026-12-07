@@ -109,8 +109,16 @@ class AppConfig(BaseSettings):
     log_level: str = Field(default="INFO")
     event_queue_maxsize: int = Field(default=128, ge=8, le=4096)
     event_history_maxsize: int = Field(default=256, ge=16, le=4096)
+    internal_token: SecretStr | None = Field(default=None)
     redact_patterns: list[str] = Field(default_factory=list)
     database: DatabaseConfig = Field(default_factory=DatabaseConfig)
     limits: ExecutionLimits = Field(default_factory=ExecutionLimits)
     model: ModelConfig = Field(default_factory=ModelConfig)
     observability: ObservabilityConfig = Field(default_factory=ObservabilityConfig)
+
+    @field_validator("internal_token", mode="before")
+    @classmethod
+    def normalize_empty_internal_token(cls, v: object) -> object:
+        if isinstance(v, str) and not v.strip():
+            return None
+        return v

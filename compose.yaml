@@ -10,6 +10,9 @@ services:
       - PYTHONUNBUFFERED=1
       - SENTINEL_APP_ENV=development
       - SENTINEL_DATABASE__URL=sqlite+aiosqlite:////app/data/sentinel.db
+      - SENTINEL_INTERNAL_TOKEN=${SENTINEL_INTERNAL_TOKEN:-}
+    extra_hosts:
+      - "host.containers.internal:host-gateway"
     ports:
       - "8000:8000"
     command: ["python", "-m", "src.main"]

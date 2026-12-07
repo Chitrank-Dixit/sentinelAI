@@ -46,3 +46,11 @@ class EvaluationResult(BaseModel):
     metrics: EvaluationMetrics
     notes: list[str] = Field(default_factory=list)
     evaluated_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
+
+
+class RunEvaluationRequest(BaseModel):
+    """Optional filter payload for triggering synthetic evaluations (UC-017)."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid", str_strip_whitespace=True)
+
+    scenario_id: str | None = Field(default=None, min_length=1, max_length=128)
