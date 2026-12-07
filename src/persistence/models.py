@@ -44,6 +44,9 @@ class InvestigationORM(Base):
     status: Mapped[str] = mapped_column(String(32), index=True, nullable=False)
     current_step: Mapped[str] = mapped_column(String(64), nullable=False)
     iteration: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    checkpoint_thread_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     payload_json: Mapped[str] = mapped_column(Text, nullable=False)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), index=True, nullable=False
@@ -71,3 +74,16 @@ class IntegrationConfigORM(Base):
     config_key: Mapped[str] = mapped_column(String(64), primary_key=True)
     payload_json: Mapped[str] = mapped_column(Text, nullable=False)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
+class EvaluationResultORM(Base):
+    __tablename__ = "evaluation_results"
+
+    id: Mapped[str] = mapped_column(String(128), primary_key=True)
+    scenario_id: Mapped[str] = mapped_column(String(128), index=True, nullable=False)
+    investigation_id: Mapped[str] = mapped_column(String(128), index=True, nullable=False)
+    passed: Mapped[bool] = mapped_column(Boolean, nullable=False)
+    payload_json: Mapped[str] = mapped_column(Text, nullable=False)
+    evaluated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), index=True, nullable=False
+    )

@@ -4,6 +4,7 @@ from src.config import ExecutionLimits
 from src.engine.runner import InvestigationRunner
 from src.llm.client import DeterministicMockModelClient
 from src.persistence.memory import InMemoryStoreBundle
+from src.persistence.protocols import EvaluationStore
 from src.providers.registry import ProviderRegistry
 from src.schemas.evaluation import EvaluationMetrics, EvaluationResult, SyntheticScenario
 from src.schemas.evidence import ProviderQuery, ProviderQueryResult, ProviderType
@@ -23,7 +24,10 @@ class _SyntheticProvider:
         return ProviderQueryResult(provider=self.provider_type, items=matching[: query.limit])
 
 
-async def evaluate_scenario(scenario: SyntheticScenario) -> EvaluationResult:
+async def evaluate_scenario(
+    scenario: SyntheticScenario,
+    store: EvaluationStore | None = None,
+) -> EvaluationResult:
     """Execute a SyntheticScenario end-to-end and score against ground truth."""
     stores = InMemoryStoreBundle()
     registry = ProviderRegistry()
@@ -68,7 +72,7 @@ async def evaluate_scenario(scenario: SyntheticScenario) -> EvaluationResult:
         status_matched and inconclusive_matched and evidence_recall >= 1.0 and keyword_ratio >= 0.5
     )
 
-    return EvaluationResult(
+    result = EvaluationResult(
         scenario_id=scenario.scenario_id,
         investigation_id=inv_id,
         passed=passed,
@@ -79,3 +83,6 @@ async def evaluate_scenario(scenario: SyntheticScenario) -> EvaluationResult:
             inconclusive_matched=inconclusive_matched,
         ),
     )
+    if store is not None:
+        await store.save_result(result)
+    return result

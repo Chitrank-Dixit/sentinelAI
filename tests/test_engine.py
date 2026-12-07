@@ -400,7 +400,7 @@ class TestMilestone2EngineLifecycle:
             investigation_id="inv-crash-running",
             incident=sample_incident,
             status=InvestigationStatus.RUNNING,
-            current_step="gather_evidence",
+            current_step="initialized",
         )
         interrupted_queued = InvestigationState(
             investigation_id="inv-crash-queued",

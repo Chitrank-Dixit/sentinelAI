@@ -13,12 +13,14 @@ from sqlalchemy.ext.asyncio import (
 from src.persistence.models import (
     AuditEventORM,
     Base,
+    EvaluationResultORM,
     IncidentORM,
     IntegrationConfigORM,
     InvestigationORM,
     ServiceORM,
 )
 from src.schemas.audit import AuditEvent
+from src.schemas.evaluation import EvaluationResult
 from src.schemas.evidence import ProviderType
 from src.schemas.incident import Incident, IncidentFilterParams
 from src.schemas.integrations import ModelProviderInput, ObservabilityProviderInput
@@ -180,6 +182,9 @@ class SqlInvestigationStore:
                         status=state.status.value,
                         current_step=state.current_step,
                         iteration=state.iteration,
+                        checkpoint_thread_id=state.checkpoint_thread_id,
+                        started_at=state.started_at,
+                        completed_at=state.completed_at,
                         payload_json=payload,
                         created_at=state.created_at,
                         updated_at=state.updated_at,
@@ -189,6 +194,9 @@ class SqlInvestigationStore:
                 existing.status = state.status.value
                 existing.current_step = state.current_step
                 existing.iteration = state.iteration
+                existing.checkpoint_thread_id = state.checkpoint_thread_id
+                existing.started_at = state.started_at
+                existing.completed_at = state.completed_at
                 existing.payload_json = payload
                 existing.updated_at = state.updated_at
             await session.commit()
@@ -298,6 +306,37 @@ class SqlIntegrationStore:
         return ModelProviderInput.model_validate_json(raw) if raw is not None else None
 
 
+class SqlEvaluationStore:
+    """SQLAlchemy-backed EvaluationStore."""
+
+    def __init__(self, session_factory: async_sessionmaker[AsyncSession]) -> None:
+        self._sf = session_factory
+
+    async def save_result(self, result: EvaluationResult) -> None:
+        from uuid import uuid4
+
+        async with self._sf() as session:
+            session.add(
+                EvaluationResultORM(
+                    id=f"evalres-{uuid4().hex[:12]}",
+                    scenario_id=result.scenario_id,
+                    investigation_id=result.investigation_id,
+                    passed=result.passed,
+                    payload_json=result.model_dump_json(),
+                    evaluated_at=result.evaluated_at,
+                )
+            )
+            await session.commit()
+
+    async def list_results(self, scenario_id: str | None = None) -> list[EvaluationResult]:
+        async with self._sf() as session:
+            stmt = select(EvaluationResultORM).order_by(desc(EvaluationResultORM.evaluated_at))
+            if scenario_id is not None:
+                stmt = stmt.where(EvaluationResultORM.scenario_id == scenario_id)
+            rows = (await session.execute(stmt)).scalars().all()
+            return [EvaluationResult.model_validate_json(r.payload_json) for r in rows]
+
+
 class SqlStoreBundle:
     """Convenience container bundling all SQLAlchemy-backed stores."""
 
@@ -309,6 +348,7 @@ class SqlStoreBundle:
         self.investigations = SqlInvestigationStore(sf)
         self.audit = SqlAuditStore(sf)
         self.integrations = SqlIntegrationStore(sf)
+        self.evaluations = SqlEvaluationStore(sf)
 
     async def health_check(self) -> tuple[bool, str]:
         return await self.db.health_check()

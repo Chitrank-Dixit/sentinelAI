@@ -1,5 +1,7 @@
 """Synthetic evaluation scenario and scoring schemas (SPEC-002 AC-012, AIQ-008)."""
 
+from datetime import UTC, datetime
+
 from pydantic import BaseModel, ConfigDict, Field
 
 from src.schemas.evidence import EvidenceItem
@@ -43,3 +45,4 @@ class EvaluationResult(BaseModel):
     passed: bool
     metrics: EvaluationMetrics
     notes: list[str] = Field(default_factory=list)
+    evaluated_at: datetime = Field(default_factory=lambda: datetime.now(UTC))

@@ -3,6 +3,7 @@
 from typing import Protocol, runtime_checkable
 
 from src.schemas.audit import AuditEvent
+from src.schemas.evaluation import EvaluationResult
 from src.schemas.evidence import ProviderType
 from src.schemas.incident import Incident, IncidentFilterParams
 from src.schemas.integrations import ModelProviderInput, ObservabilityProviderInput
@@ -62,3 +63,11 @@ class IntegrationStore(Protocol):
     ) -> ObservabilityProviderInput | None: ...
     async def save_model(self, config: ModelProviderInput) -> None: ...
     async def get_model(self) -> ModelProviderInput | None: ...
+
+
+@runtime_checkable
+class EvaluationStore(Protocol):
+    """Persistence interface for synthetic EvaluationResult records."""
+
+    async def save_result(self, result: EvaluationResult) -> None: ...
+    async def list_results(self, scenario_id: str | None = None) -> list[EvaluationResult]: ...

@@ -1,8 +1,9 @@
 """Persistence protocols, in-memory stores, and SQLAlchemy async repositories."""
 
-from src.persistence.database import DatabaseManager, SqlStoreBundle
+from src.persistence.database import DatabaseManager, SqlEvaluationStore, SqlStoreBundle
 from src.persistence.memory import (
     InMemoryAuditStore,
+    InMemoryEvaluationStore,
     InMemoryIncidentStore,
     InMemoryIntegrationStore,
     InMemoryServiceStore,
@@ -10,6 +11,7 @@ from src.persistence.memory import (
 )
 from src.persistence.protocols import (
     AuditStore,
+    EvaluationStore,
     IncidentStore,
     IntegrationStore,
     InvestigationStore,
@@ -19,7 +21,9 @@ from src.persistence.protocols import (
 __all__ = [
     "AuditStore",
     "DatabaseManager",
+    "EvaluationStore",
     "InMemoryAuditStore",
+    "InMemoryEvaluationStore",
     "InMemoryIncidentStore",
     "InMemoryIntegrationStore",
     "InMemoryServiceStore",
@@ -28,5 +32,6 @@ __all__ = [
     "IntegrationStore",
     "InvestigationStore",
     "ServiceStore",
+    "SqlEvaluationStore",
     "SqlStoreBundle",
 ]

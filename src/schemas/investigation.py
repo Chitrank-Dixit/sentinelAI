@@ -277,8 +277,17 @@ class InvestigationState(BaseModel):
     report_versions: list[RCAReport] = Field(default_factory=list)
     reviews: list[HumanReviewFeedback] = Field(default_factory=list)
     failure_reason: str | None = Field(default=None, max_length=2048)
+    checkpoint_thread_id: str | None = Field(default=None, min_length=1, max_length=128)
+    started_at: datetime | None = Field(default=None)
+    completed_at: datetime | None = Field(default=None)
     created_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
     updated_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
+
+    @model_validator(mode="after")
+    def ensure_checkpoint_thread_id(self) -> "InvestigationState":
+        if self.checkpoint_thread_id is None:
+            self.checkpoint_thread_id = self.investigation_id
+        return self
 
 
 class InvestigationEvent(BaseModel):

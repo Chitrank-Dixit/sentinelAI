@@ -55,6 +55,8 @@ class EvidenceItem(BaseModel):
     snippet: str = Field(..., max_length=2000, description="Bounded, untrusted telemetry excerpt")
     attributes: dict[str, str] = Field(default_factory=dict)
     provenance: EvidenceProvenance
+    collected_at: datetime | None = Field(default=None)
+    limitations: str | None = Field(default=None, max_length=512)
 
     @field_validator("snippet", mode="before")
     @classmethod
@@ -68,6 +70,8 @@ class EvidenceItem(BaseModel):
     def sync_timestamp_availability(self) -> "EvidenceItem":
         if self.timestamp is None and self.timestamp_available:
             object.__setattr__(self, "timestamp_available", False)
+        if self.collected_at is None:
+            object.__setattr__(self, "collected_at", self.provenance.retrieved_at)
         return self
 
 

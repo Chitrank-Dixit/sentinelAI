@@ -252,6 +252,7 @@ class HumanReviewFeedback(BaseModel):
     reviewer: str = Field(..., min_length=1, max_length=128)
     decision: ReviewDecision
     report_version: int = Field(default=1, ge=1)
+    idempotency_key: str | None = Field(default=None, min_length=1, max_length=128)
     comment: str = Field(default="", max_length=4096)
     additional_questions: list[str] = Field(default_factory=list, max_length=20)
     submitted_at: datetime = Field(default_factory=lambda: datetime.now(UTC))

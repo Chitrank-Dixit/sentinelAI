@@ -15,6 +15,7 @@ class AuditActionType(StrEnum):
     INVESTIGATION_STARTED = "investigation_started"
     INVESTIGATION_CANCELLED = "investigation_cancelled"
     INVESTIGATION_RESUMED = "investigation_resumed"
+    INVESTIGATION_RECOVERY_FAILED = "investigation_recovery_failed"
     REVIEW_SUBMITTED = "review_submitted"
     INTEGRATION_UPDATED = "integration_updated"
     SERVICE_MODIFIED = "service_modified"

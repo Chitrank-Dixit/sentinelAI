@@ -228,6 +228,7 @@ def build_investigation_graph(
                 "model_usage": [*inv.model_usage, *usage],
                 "status": final_status,
                 "current_step": final_step,
+                "completed_at": datetime.now(UTC),
                 "updated_at": datetime.now(UTC),
             }
         )

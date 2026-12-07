@@ -4,6 +4,7 @@ import asyncio
 
 from src.engine.state_store import InMemoryStateStore
 from src.schemas.audit import AuditEvent
+from src.schemas.evaluation import EvaluationResult
 from src.schemas.evidence import ProviderType
 from src.schemas.incident import Incident, IncidentFilterParams
 from src.schemas.integrations import ModelProviderInput, ObservabilityProviderInput
@@ -115,6 +116,27 @@ class InMemoryIntegrationStore:
             return self._model.model_copy(deep=True) if self._model is not None else None
 
 
+class InMemoryEvaluationStore:
+    """Async-safe in-memory store for synthetic EvaluationResult records."""
+
+    def __init__(self) -> None:
+        self._lock = asyncio.Lock()
+        self._results: list[EvaluationResult] = []
+
+    async def save_result(self, result: EvaluationResult) -> None:
+        async with self._lock:
+            self._results.append(result.model_copy(deep=True))
+
+    async def list_results(self, scenario_id: str | None = None) -> list[EvaluationResult]:
+        async with self._lock:
+            items = (
+                [r for r in self._results if r.scenario_id == scenario_id]
+                if scenario_id is not None
+                else list(self._results)
+            )
+            return [r.model_copy(deep=True) for r in reversed(items)]
+
+
 class InMemoryStoreBundle:
     """Convenience container bundling all in-memory stores."""
 
@@ -124,6 +146,7 @@ class InMemoryStoreBundle:
         self.investigations = InMemoryStateStore()
         self.audit = InMemoryAuditStore()
         self.integrations = InMemoryIntegrationStore()
+        self.evaluations = InMemoryEvaluationStore()
 
     async def health_check(self) -> tuple[bool, str]:
         return True, "in-memory store ready"

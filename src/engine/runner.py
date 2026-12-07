@@ -234,11 +234,13 @@ class InvestigationRunner:
 
         latest = await self.get_investigation(investigation_id)
         if latest.status != InvestigationStatus.CANCELLED:
+            now = datetime.now(UTC)
             latest = latest.model_copy(
                 update={
                     "status": InvestigationStatus.CANCELLED,
                     "current_step": "cancelled",
-                    "updated_at": datetime.now(UTC),
+                    "completed_at": now,
+                    "updated_at": now,
                 }
             )
             await self._store.save(latest)
@@ -273,6 +275,7 @@ class InvestigationRunner:
             update={
                 "status": InvestigationStatus.RUNNING,
                 "failure_reason": None,
+                "completed_at": None,
                 "updated_at": datetime.now(UTC),
             }
         )
@@ -313,6 +316,17 @@ class InvestigationRunner:
                 f"Review targets report_version={review.report_version}, "
                 f"but current report is v{state.report.version}"
             )
+
+        for existing_review in state.reviews:
+            if (
+                review.idempotency_key is not None
+                and existing_review.idempotency_key == review.idempotency_key
+            ) or (
+                existing_review.report_version == review.report_version
+                and existing_review.reviewer == review.reviewer
+                and existing_review.decision == review.decision
+            ):
+                return state
 
         updated_report = (
             state.report.model_copy(update={"review_status": review.decision.value})
@@ -359,6 +373,7 @@ class InvestigationRunner:
                 update={
                     "status": InvestigationStatus.RUNNING,
                     "current_step": "reinvestigating",
+                    "completed_at": None,
                     "updated_at": datetime.now(UTC),
                 }
             )
@@ -367,6 +382,21 @@ class InvestigationRunner:
             return re_run
 
         return updated
+
+    @staticmethod
+    def _validate_recoverable_state(state: InvestigationState) -> str | None:
+        if not state.checkpoint_thread_id:
+            return "Missing checkpoint_thread_id for recovery"
+        if (
+            state.iteration > 0
+            or state.current_step
+            in {"plan_investigation", "gather_evidence", "evaluate_hypotheses", "reinvestigating"}
+        ) and state.plan is None:
+            return (
+                f"Corrupt checkpoint: step '{state.current_step}' (iteration={state.iteration}) "
+                "has no persisted investigation plan"
+            )
+        return None
 
     async def recover_interrupted(self) -> list[str]:
         """Recover investigations left in RUNNING or QUEUED state after a process restart."""
@@ -377,6 +407,35 @@ class InvestigationRunner:
                 state.status in {InvestigationStatus.RUNNING, InvestigationStatus.QUEUED}
                 and state.investigation_id not in self._tasks
             ):
+                invalid_reason = self._validate_recoverable_state(state)
+                if invalid_reason is not None:
+                    now = datetime.now(UTC)
+                    failed = state.model_copy(
+                        update={
+                            "status": InvestigationStatus.FAILED,
+                            "current_step": "recovery_failed",
+                            "failure_reason": invalid_reason,
+                            "completed_at": now,
+                            "updated_at": now,
+                        }
+                    )
+                    await self._store.save(failed)
+                    self._emit_event(
+                        state.investigation_id,
+                        InvestigationEventType.INVESTIGATION_FAILED,
+                        failed.status,
+                        failed.current_step,
+                        invalid_reason,
+                    )
+                    await self._record_audit(
+                        AuditActionType.INVESTIGATION_RECOVERY_FAILED,
+                        actor="system",
+                        resource_type="investigation",
+                        resource_id=state.investigation_id,
+                        details={"reason": invalid_reason},
+                    )
+                    continue
+
                 self._emit_event(
                     state.investigation_id,
                     InvestigationEventType.INVESTIGATION_RESUMED,
@@ -413,8 +472,13 @@ class InvestigationRunner:
         self, initial_state: InvestigationState, cancel_event: asyncio.Event
     ) -> None:
         inv_id = initial_state.investigation_id
+        now = datetime.now(UTC)
         running_state = initial_state.model_copy(
-            update={"status": InvestigationStatus.RUNNING, "updated_at": datetime.now(UTC)}
+            update={
+                "status": InvestigationStatus.RUNNING,
+                "started_at": initial_state.started_at or now,
+                "updated_at": now,
+            }
         )
         await self._store.save(running_state)
         self._emit_event(
@@ -470,11 +534,13 @@ class InvestigationRunner:
             )
         except (InvestigationCancelledError, asyncio.CancelledError):
             current = await self._store.get(inv_id) or running_state
+            now = datetime.now(UTC)
             cancelled = current.model_copy(
                 update={
                     "status": InvestigationStatus.CANCELLED,
                     "current_step": "cancelled",
-                    "updated_at": datetime.now(UTC),
+                    "completed_at": now,
+                    "updated_at": now,
                 }
             )
             await self._store.save(cancelled)
@@ -486,12 +552,14 @@ class InvestigationRunner:
             )
         except Exception as exc:
             current = await self._store.get(inv_id) or running_state
+            now = datetime.now(UTC)
             failed = current.model_copy(
                 update={
                     "status": InvestigationStatus.FAILED,
                     "current_step": "failed",
                     "failure_reason": str(exc)[:2048],
-                    "updated_at": datetime.now(UTC),
+                    "completed_at": now,
+                    "updated_at": now,
                 }
             )
             await self._store.save(failed)
