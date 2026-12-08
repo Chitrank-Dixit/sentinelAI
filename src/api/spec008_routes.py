@@ -13,7 +13,18 @@ from fastapi.responses import JSONResponse, PlainTextResponse, StreamingResponse
 from src.api.errors import ApiError, build_api_meta
 from src.api.idempotency import IdempotencyStore, compute_payload_hash
 from src.api.pagination import paginate_items
-from src.api.routes import _audit, _get_runner, _get_stores, verify_internal_token
+from src.api.routes import (
+    _audit,
+    _get_runner,
+    _get_stores,
+    get_model_integration,
+    list_observability_integrations,
+    test_model_integration,
+    test_observability_integration,
+    update_model_integration,
+    update_observability_integration,
+    verify_internal_token,
+)
 from src.engine.guardrails import InvalidTransitionError, validate_incident_transition
 from src.engine.runner import (
     InvestigationConflictError,
@@ -47,6 +58,13 @@ from src.schemas.incident import (
     IncidentSeverity,
     IncidentStatus,
     UpdateIncidentRequest,
+)
+from src.schemas.integrations import (
+    ModelProviderInput,
+    ModelProviderView,
+    ObservabilityProviderInput,
+    ObservabilityProviderView,
+    ProviderConnectivityResult,
 )
 from src.schemas.investigation import (
     Hypothesis,
@@ -342,7 +360,7 @@ async def create_service_v1(payload: CreateServiceRequest, request: Request) -> 
         environment=payload.environment,
         service_type=payload.service_type,
         telemetry=payload.telemetry,
-        dependencies=payload.dependencies,
+        dependent_service_ids=payload.dependent_service_ids,
     )
     await stores.services.save(record)
     await _audit(request, AuditActionType.SERVICE_MODIFIED, "user", "service", svc_id)
@@ -409,8 +427,106 @@ async def update_service_v1(
     )
 
 
-# ---------------------------------------------------------------------------
-# Public Investigation, Evidence, Hypothesis, Report, Review & Feedback APIs
+async def _set_service_active_v1(
+    service_id: str,
+    *,
+    active: bool,
+    request: Request,
+    idempotency_key: str | None,
+) -> JSONResponse:
+    op = f"service_active:{service_id}:{active}"
+    payload_hash, cached = _check_idempotency(
+        request, operation=op, key=idempotency_key, payload={"active": active}
+    )
+    if cached is not None:
+        return cached
+
+    stores = _get_stores(request)
+    existing = await stores.services.get(service_id)
+    if existing is None:
+        raise ApiError(status.HTTP_404_NOT_FOUND, "not_found", f"Service '{service_id}' not found")
+    updated = existing.model_copy(update={"active": active, "updated_at": datetime.now(UTC)})
+    await stores.services.save(updated)
+    await _audit(
+        request,
+        AuditActionType.SERVICE_MODIFIED,
+        "user",
+        "service",
+        service_id,
+        {"active": str(active).lower()},
+    )
+    body = _envelope(request, updated.model_dump(mode="json"))
+    _save_idempotency(
+        request,
+        operation=op,
+        key=idempotency_key,
+        payload_hash=payload_hash,
+        status_code=status.HTTP_200_OK,
+        body=body,
+    )
+    return JSONResponse(status_code=status.HTTP_200_OK, content=body)
+
+
+@api_v1_router.post(
+    "/services/{service_id}/activate",
+    response_model=ApiResponse[ServiceRecord],
+)
+async def activate_service_v1(
+    service_id: str,
+    request: Request,
+    idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
+) -> JSONResponse:
+    """Activate a registered service (UC-004, FR-037)."""
+    return await _set_service_active_v1(
+        service_id, active=True, request=request, idempotency_key=idempotency_key
+    )
+
+
+@api_v1_router.post(
+    "/services/{service_id}/deactivate",
+    response_model=ApiResponse[ServiceRecord],
+)
+async def deactivate_service_v1(
+    service_id: str,
+    request: Request,
+    idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
+) -> JSONResponse:
+    """Deactivate a registered service (UC-004, FR-037)."""
+    return await _set_service_active_v1(
+        service_id, active=False, request=request, idempotency_key=idempotency_key
+    )
+
+
+@api_v1_router.get(
+    "/investigations",
+    response_model=PaginatedResponse[InvestigationState],
+)
+async def list_investigations_v1(
+    request: Request,
+    status_filter: Annotated[InvestigationStatus | None, Query(alias="status")] = None,
+    limit: int = Query(default=20, ge=1, le=100),
+    cursor: str | None = Query(default=None),
+) -> JSONResponse:
+    """List investigations across all incidents with bounded cursor pagination."""
+    stores = _get_stores(request)
+    items = await stores.investigations.list_all()
+    if status_filter is not None:
+        items = [inv for inv in items if inv.status == status_filter]
+    page, pagination = paginate_items(
+        items,
+        limit=limit,
+        cursor=cursor,
+        sort_key=lambda inv: (inv.created_at, inv.investigation_id),
+        reverse=True,
+    )
+    return JSONResponse(
+        status_code=status.HTTP_200_OK,
+        content=_paginated_envelope(
+            request, [item.model_dump(mode="json") for item in page], pagination
+        ),
+    )
+
+
 # ---------------------------------------------------------------------------
 
 
@@ -1063,6 +1179,99 @@ async def get_metrics_v1(request: Request) -> JSONResponse:
                 "evaluations_total": len(evaluations),
             },
         ),
+    )
+
+
+# ---------------------------------------------------------------------------
+# Public Integrations APIs (UC-002, UC-003, SPEC-008 v1.1 §7.9)
+# ---------------------------------------------------------------------------
+
+
+@api_v1_router.get(
+    "/integrations/observability",
+    response_model=ApiResponse[list[ObservabilityProviderView]],
+)
+async def list_observability_integrations_v1(request: Request) -> JSONResponse:
+    """List observability provider configurations with secrets masked."""
+    views = await list_observability_integrations(request)
+    return JSONResponse(
+        status_code=status.HTTP_200_OK,
+        content=_envelope(request, [v.model_dump(mode="json") for v in views]),
+    )
+
+
+@api_v1_router.put(
+    "/integrations/observability/{provider}",
+    response_model=ApiResponse[ObservabilityProviderView],
+)
+async def update_observability_integration_v1(
+    provider: ProviderType,
+    payload: ObservabilityProviderInput,
+    request: Request,
+) -> JSONResponse:
+    """Configure an observability provider at runtime."""
+    view = await update_observability_integration(provider, payload, request)
+    return JSONResponse(
+        status_code=status.HTTP_200_OK,
+        content=_envelope(request, view.model_dump(mode="json")),
+    )
+
+
+@api_v1_router.post(
+    "/integrations/observability/{provider}/test",
+    response_model=ApiResponse[ProviderConnectivityResult],
+)
+async def test_observability_integration_v1(
+    provider: ProviderType,
+    request: Request,
+) -> JSONResponse:
+    """Test connectivity to a configured observability provider."""
+    res = await test_observability_integration(provider, request)
+    return JSONResponse(
+        status_code=status.HTTP_200_OK,
+        content=_envelope(request, res.model_dump(mode="json")),
+    )
+
+
+@api_v1_router.get(
+    "/integrations/model",
+    response_model=ApiResponse[ModelProviderView],
+)
+async def get_model_integration_v1(request: Request) -> JSONResponse:
+    """Return active LLM configuration with API key masked."""
+    view = await get_model_integration(request)
+    return JSONResponse(
+        status_code=status.HTTP_200_OK,
+        content=_envelope(request, view.model_dump(mode="json")),
+    )
+
+
+@api_v1_router.put(
+    "/integrations/model",
+    response_model=ApiResponse[ModelProviderView],
+)
+async def update_model_integration_v1(
+    payload: ModelProviderInput,
+    request: Request,
+) -> JSONResponse:
+    """Update active LLM provider settings at runtime."""
+    view = await update_model_integration(payload, request)
+    return JSONResponse(
+        status_code=status.HTTP_200_OK,
+        content=_envelope(request, view.model_dump(mode="json")),
+    )
+
+
+@api_v1_router.post(
+    "/integrations/model/test",
+    response_model=ApiResponse[ProviderConnectivityResult],
+)
+async def test_model_integration_v1(request: Request) -> JSONResponse:
+    """Test connectivity to the active LLM client."""
+    res = await test_model_integration(request)
+    return JSONResponse(
+        status_code=status.HTTP_200_OK,
+        content=_envelope(request, res.model_dump(mode="json")),
     )
 
 

@@ -6,6 +6,7 @@ from uuid import uuid4
 
 import uvicorn
 from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
@@ -245,6 +246,13 @@ def create_app(
         max_query_bytes=resolved_config.max_query_bytes,
     )
     app.add_middleware(CorrelationIdMiddleware)
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=resolved_config.cors_origins,
+        allow_credentials=True,
+        allow_methods=["*"],
+        allow_headers=["*"],
+    )
     app.include_router(router)
     app.include_router(spec008_probe_router)
     app.include_router(api_v1_router)

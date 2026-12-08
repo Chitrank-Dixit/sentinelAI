@@ -17,6 +17,21 @@ services:
       - "8000:8000"
     command: ["python", "-m", "src.main"]
 
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Containerfile
+    volumes:
+      - ./frontend:/app:Z
+      - /app/node_modules
+    environment:
+      - API_INTERNAL_URL=http://app:8000
+      - NEXT_PUBLIC_API_BASE_URL=
+    ports:
+      - "3000:3000"
+    depends_on:
+      - app
+
   postgres:
     image: docker.io/library/postgres:16-alpine
     profiles: ["postgres"]

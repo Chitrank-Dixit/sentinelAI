@@ -114,6 +114,9 @@ class AppConfig(BaseSettings):
     max_query_bytes: int = Field(default=4096, ge=256, le=32768)
     sse_heartbeat_seconds: float = Field(default=15.0, gt=0.1, le=300.0)
     sse_max_lifetime_seconds: float = Field(default=1800.0, gt=1.0, le=86400.0)
+    cors_origins: list[str] = Field(
+        default_factory=lambda: ["http://localhost:3000", "http://127.0.0.1:3000"]
+    )
     internal_token: SecretStr | None = Field(default=None)
     redact_patterns: list[str] = Field(default_factory=list)
     database: DatabaseConfig = Field(default_factory=DatabaseConfig)
