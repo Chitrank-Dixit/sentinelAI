@@ -59,7 +59,8 @@
       "enum": [
         "loki",
         "prometheus",
-        "tempo"
+        "tempo",
+        "deployment"
       ],
       "title": "ProviderType",
       "type": "string"

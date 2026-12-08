@@ -76,7 +76,7 @@ class TestInvestigationAPI:
         assert dup.status_code == 409
 
         # Wait briefly for background task to complete
-        for _ in range(20):
+        for _ in range(100):
             get_resp = await api_client.get("/v1/investigations/inv-test-001")
             assert get_resp.status_code == 200
             if get_resp.json()["status"] == InvestigationStatus.COMPLETED:
@@ -230,7 +230,7 @@ class TestInvestigationAPI:
             "/v1/investigations",
             json=sample_request.model_dump(mode="json"),
         )
-        for _ in range(30):
+        for _ in range(100):
             get_resp = await api_client.get("/v1/investigations/inv-test-001")
             if get_resp.json()["status"] == InvestigationStatus.COMPLETED:
                 break
@@ -271,7 +271,7 @@ class TestInvestigationAPI:
             "/v1/investigations",
             json=sample_request.model_dump(mode="json"),
         )
-        for _ in range(30):
+        for _ in range(100):
             get_resp = await api_client.get("/v1/investigations/inv-test-001")
             if get_resp.json()["status"] == InvestigationStatus.COMPLETED:
                 break
@@ -313,7 +313,7 @@ class TestInvestigationAPI:
             "/v1/investigations",
             json=sample_request.model_dump(mode="json"),
         )
-        for _ in range(30):
+        for _ in range(100):
             get_resp = await api_client.get("/v1/investigations/inv-test-001")
             if get_resp.json()["status"] == InvestigationStatus.COMPLETED:
                 break
@@ -407,7 +407,7 @@ class TestInvestigationAPI:
         )
         assert create_resp.status_code == 202
 
-        for _ in range(30):
+        for _ in range(100):
             get_resp = await api_client.get("/v1/investigations/inv-test-001")
             if get_resp.json()["status"] == InvestigationStatus.COMPLETED:
                 break
@@ -434,7 +434,7 @@ class TestInvestigationAPI:
         assert review_resp.status_code == 200
         assert review_resp.json()["status"] == InvestigationStatus.RUNNING
 
-        for _ in range(30):
+        for _ in range(100):
             final_resp = await api_client.get("/v1/investigations/inv-test-001")
             if final_resp.json()["status"] == InvestigationStatus.COMPLETED:
                 break

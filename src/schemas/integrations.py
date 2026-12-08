@@ -6,6 +6,7 @@ from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator
 
 from src.config import ModelProviderType
 from src.schemas.evidence import ProviderType
+from src.url_guard import validate_provider_url
 
 
 class ObservabilityProviderInput(BaseModel):
@@ -22,9 +23,7 @@ class ObservabilityProviderInput(BaseModel):
     @field_validator("base_url")
     @classmethod
     def validate_url(cls, v: str) -> str:
-        if not v.startswith(("http://", "https://")):
-            raise ValueError("base_url must start with http:// or https://")
-        return v.rstrip("/")
+        return validate_provider_url(v)
 
 
 class ObservabilityProviderView(BaseModel):
@@ -93,6 +92,19 @@ class DependencyHealth(BaseModel):
     name: str
     status: str
     detail: str = ""
+
+
+class ProviderCapabilities(BaseModel):
+    """Declared query capabilities for an observability provider (SPEC-010 §5.5)."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    provider: ProviderType
+    time_range_query: bool = True
+    service_filtering: bool = True
+    exact_id_lookup: bool = False
+    pagination: bool = False
+    read_only: bool = True
 
 
 class SystemHealthResponse(BaseModel):

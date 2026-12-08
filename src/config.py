@@ -2,8 +2,10 @@
 
 from enum import StrEnum
 
-from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator
+from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+from src.url_guard import validate_provider_url
 
 
 class ModelProviderType(StrEnum):
@@ -27,6 +29,10 @@ class ExecutionLimits(BaseModel):
     max_snippet_chars: int = Field(default=2000, ge=128, le=16384)
     provider_timeout_seconds: float = Field(default=10.0, gt=0.1, le=120.0)
     max_review_cycles: int = Field(default=3, ge=1, le=20)
+    max_response_bytes: int = Field(default=5_242_880, ge=1024, le=52_428_800)
+    min_prometheus_step_seconds: int = Field(default=15, ge=1, le=3600)
+    max_tempo_spans: int = Field(default=100, ge=1, le=1000)
+    max_provider_retries: int = Field(default=2, ge=0, le=5)
 
 
 class ModelConfig(BaseModel):
@@ -63,9 +69,7 @@ class ProviderEndpointConfig(BaseModel):
     @field_validator("base_url")
     @classmethod
     def validate_url(cls, v: str) -> str:
-        if not v.startswith(("http://", "https://")):
-            raise ValueError("Provider base_url must start with http:// or https://")
-        return v.rstrip("/")
+        return validate_provider_url(v)
 
 
 class ObservabilityConfig(BaseModel):
@@ -117,6 +121,17 @@ class AppConfig(BaseSettings):
     cors_origins: list[str] = Field(
         default_factory=lambda: ["http://localhost:3000", "http://127.0.0.1:3000"]
     )
+    auth_enabled: bool = Field(default=False)
+    admin_username: str = Field(default="admin", min_length=1, max_length=64)
+    admin_password_hash: SecretStr | None = Field(default=None)
+    session_cookie_name: str = Field(default="sentinel_session", min_length=1, max_length=64)
+    session_idle_timeout_seconds: int = Field(default=1800, ge=60, le=86400)
+    session_absolute_lifetime_seconds: int = Field(default=43200, ge=300, le=604800)
+    cookie_secure: bool = Field(default=False)
+    encryption_key: SecretStr | None = Field(default=None)
+    encryption_key_id: str = Field(default="v1", min_length=1, max_length=32)
+    rate_limit_auth_per_minute: int = Field(default=10, ge=1, le=1000)
+    rate_limit_mutation_per_minute: int = Field(default=60, ge=1, le=10000)
     internal_token: SecretStr | None = Field(default=None)
     redact_patterns: list[str] = Field(default_factory=list)
     database: DatabaseConfig = Field(default_factory=DatabaseConfig)
@@ -124,9 +139,28 @@ class AppConfig(BaseSettings):
     model: ModelConfig = Field(default_factory=ModelConfig)
     observability: ObservabilityConfig = Field(default_factory=ObservabilityConfig)
 
-    @field_validator("internal_token", mode="before")
+    @field_validator("internal_token", "encryption_key", "admin_password_hash", mode="before")
     @classmethod
     def normalize_empty_internal_token(cls, v: object) -> object:
         if isinstance(v, str) and not v.strip():
             return None
         return v
+
+    @property
+    def is_auth_required(self) -> bool:
+        """Return True when public authentication must be enforced."""
+        return self.auth_enabled or self.app_env.lower() != "development"
+
+    @model_validator(mode="after")
+    def validate_non_dev_security(self) -> "AppConfig":
+        """Fail closed when running outside development without required security keys."""
+        if self.app_env.lower() != "development":
+            if self.internal_token is None:
+                raise ValueError(
+                    "SENTINEL_INTERNAL_TOKEN is required when app_env != 'development'"
+                )
+            if self.encryption_key is None:
+                raise ValueError(
+                    "SENTINEL_ENCRYPTION_KEY is required when app_env != 'development'"
+                )
+        return self

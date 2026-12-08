@@ -59,10 +59,15 @@ async def verify_internal_token(
     request: Request,
     x_internal_token: str | None = Header(default=None, alias="X-Internal-Token"),
 ) -> None:
-    """Enforce X-Internal-Token on /v1/* routes when SENTINEL_INTERNAL_TOKEN is configured."""
+    """Enforce X-Internal-Token on /v1/* and /internal/v1/* routes (fail closed in non-dev)."""
     cfg = request.app.state.config
     if cfg.internal_token is None:
-        return
+        if cfg.app_env.lower() == "development":
+            return
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Internal service authentication is required",
+        )
     expected = cfg.internal_token.get_secret_value()
     if not x_internal_token or not hmac.compare_digest(x_internal_token, expected):
         raise HTTPException(

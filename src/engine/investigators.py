@@ -29,6 +29,8 @@ def build_service_query(
             expr = f"up{{{label_pairs}}}"
         else:
             expr = f'up{{service="{service_name}"}}'
+    elif provider == ProviderType.DEPLOYMENT:
+        expr = f"service={service_name}"
     else:
         tempo_name = (
             service_record.telemetry.tempo_service_name

@@ -13,6 +13,7 @@ from sqlalchemy.ext.asyncio import (
 from src.persistence.models import (
     AuditEventORM,
     Base,
+    DeploymentEventORM,
     EvaluationResultORM,
     IncidentORM,
     IntegrationConfigORM,
@@ -20,12 +21,15 @@ from src.persistence.models import (
     ServiceORM,
 )
 from src.schemas.audit import AuditEvent
+from src.schemas.deployment import DeploymentEvent
 from src.schemas.evaluation import EvaluationResult
 from src.schemas.evidence import ProviderType
 from src.schemas.incident import Incident, IncidentFilterParams
 from src.schemas.integrations import ModelProviderInput, ObservabilityProviderInput
 from src.schemas.investigation import InvestigationState
+from src.schemas.security import EncryptedSecretEnvelope
 from src.schemas.service import ServiceRecord
+from src.security.crypto import SecretCipher
 
 
 class DatabaseManager:
@@ -256,10 +260,31 @@ class SqlAuditStore:
 
 
 class SqlIntegrationStore:
-    """SQLAlchemy-backed IntegrationStore."""
+    """SQLAlchemy-backed IntegrationStore with optional AES-256-GCM credential encryption."""
 
-    def __init__(self, session_factory: async_sessionmaker[AsyncSession]) -> None:
+    def __init__(
+        self,
+        session_factory: async_sessionmaker[AsyncSession],
+        cipher: SecretCipher | None = None,
+    ) -> None:
         self._sf = session_factory
+        self._cipher = cipher
+
+    def _encrypt_secret_field(self, data: dict[str, object], field: str, secret_val: str) -> None:
+        if self._cipher is not None:
+            data[field] = self._cipher.encrypt(secret_val).model_dump(mode="json")
+        else:
+            data[field] = secret_val
+
+    def _decrypt_secret_field(self, data: dict[str, object], field: str) -> None:
+        raw_val = data.get(field)
+        if isinstance(raw_val, dict):
+            if self._cipher is None:
+                raise ValueError(
+                    f"Encrypted '{field}' encountered but no SecretCipher is configured"
+                )
+            envelope = EncryptedSecretEnvelope.model_validate(raw_val)
+            data[field] = self._cipher.decrypt(envelope)
 
     async def _save_json(self, key: str, payload: str) -> None:
         async with self._sf() as session:
@@ -282,28 +307,40 @@ class SqlIntegrationStore:
     async def save_observability(
         self, provider: ProviderType, config: ObservabilityProviderInput
     ) -> None:
-        data = config.model_dump(mode="json")
+        data: dict[str, object] = config.model_dump(mode="json")
         if config.auth_token is not None:
-            data["auth_token"] = config.auth_token.get_secret_value()
+            self._encrypt_secret_field(data, "auth_token", config.auth_token.get_secret_value())
         import json
 
         await self._save_json(f"obs:{provider.value}", json.dumps(data))
 
     async def get_observability(self, provider: ProviderType) -> ObservabilityProviderInput | None:
         raw = await self._get_json(f"obs:{provider.value}")
-        return ObservabilityProviderInput.model_validate_json(raw) if raw is not None else None
+        if raw is None:
+            return None
+        import json
+
+        data = json.loads(raw)
+        self._decrypt_secret_field(data, "auth_token")
+        return ObservabilityProviderInput.model_validate(data)
 
     async def save_model(self, config: ModelProviderInput) -> None:
-        data = config.model_dump(mode="json")
+        data: dict[str, object] = config.model_dump(mode="json")
         if config.api_key is not None:
-            data["api_key"] = config.api_key.get_secret_value()
+            self._encrypt_secret_field(data, "api_key", config.api_key.get_secret_value())
         import json
 
         await self._save_json("llm:active", json.dumps(data))
 
     async def get_model(self) -> ModelProviderInput | None:
         raw = await self._get_json("llm:active")
-        return ModelProviderInput.model_validate_json(raw) if raw is not None else None
+        if raw is None:
+            return None
+        import json
+
+        data = json.loads(raw)
+        self._decrypt_secret_field(data, "api_key")
+        return ModelProviderInput.model_validate(data)
 
 
 class SqlEvaluationStore:
@@ -337,18 +374,67 @@ class SqlEvaluationStore:
             return [EvaluationResult.model_validate_json(r.payload_json) for r in rows]
 
 
+class SqlDeploymentStore:
+    """SQLAlchemy-backed DeploymentStore."""
+
+    def __init__(self, session_factory: async_sessionmaker[AsyncSession]) -> None:
+        self._sf = session_factory
+
+    async def save(self, event: DeploymentEvent) -> None:
+        async with self._sf() as session:
+            existing = await session.get(DeploymentEventORM, event.deployment_id)
+            if existing is None:
+                session.add(
+                    DeploymentEventORM(
+                        deployment_id=event.deployment_id,
+                        service=event.service,
+                        environment=event.environment,
+                        deployed_at=event.deployed_at,
+                        payload_json=event.model_dump_json(),
+                    )
+                )
+            else:
+                existing.service = event.service
+                existing.environment = event.environment
+                existing.deployed_at = event.deployed_at
+                existing.payload_json = event.model_dump_json()
+            await session.commit()
+
+    async def list_filtered(
+        self,
+        *,
+        service: str | None = None,
+        environment: str | None = None,
+        start_time: datetime | None = None,
+        end_time: datetime | None = None,
+    ) -> list[DeploymentEvent]:
+        async with self._sf() as session:
+            stmt = select(DeploymentEventORM).order_by(desc(DeploymentEventORM.deployed_at))
+            if service is not None:
+                stmt = stmt.where(DeploymentEventORM.service == service)
+            if environment is not None:
+                stmt = stmt.where(DeploymentEventORM.environment == environment)
+            if start_time is not None:
+                stmt = stmt.where(DeploymentEventORM.deployed_at >= start_time)
+            if end_time is not None:
+                stmt = stmt.where(DeploymentEventORM.deployed_at <= end_time)
+            rows = (await session.execute(stmt)).scalars().all()
+            return [DeploymentEvent.model_validate_json(r.payload_json) for r in rows]
+
+
 class SqlStoreBundle:
     """Convenience container bundling all SQLAlchemy-backed stores."""
 
-    def __init__(self, db_manager: DatabaseManager) -> None:
+    def __init__(self, db_manager: DatabaseManager, *, cipher: SecretCipher | None = None) -> None:
         self.db = db_manager
         sf = db_manager.session_factory
         self.incidents = SqlIncidentStore(sf)
         self.services = SqlServiceStore(sf)
         self.investigations = SqlInvestigationStore(sf)
         self.audit = SqlAuditStore(sf)
-        self.integrations = SqlIntegrationStore(sf)
+        self.integrations = SqlIntegrationStore(sf, cipher=cipher)
         self.evaluations = SqlEvaluationStore(sf)
+        self.deployments = SqlDeploymentStore(sf)
 
     async def health_check(self) -> tuple[bool, str]:
         return await self.db.health_check()

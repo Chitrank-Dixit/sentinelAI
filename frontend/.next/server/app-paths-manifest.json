@@ -1,0 +1,14 @@
+{
+  "/_not-found/page": "app/_not-found/page.js",
+  "/incidents/page": "app/incidents/page.js",
+  "/incidents/[incidentId]/page": "app/incidents/[incidentId]/page.js",
+  "/evaluations/page": "app/evaluations/page.js",
+  "/incidents/new/page": "app/incidents/new/page.js",
+  "/services/page": "app/services/page.js",
+  "/page": "app/page.js",
+  "/settings/page": "app/settings/page.js",
+  "/services/[serviceId]/page": "app/services/[serviceId]/page.js",
+  "/settings/integrations/page": "app/settings/integrations/page.js",
+  "/investigations/[investigationId]/page": "app/investigations/[investigationId]/page.js",
+  "/settings/models/page": "app/settings/models/page.js"
+}

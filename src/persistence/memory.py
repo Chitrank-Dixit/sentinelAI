@@ -1,9 +1,11 @@
 """In-memory repository implementations for fast headless unit testing."""
 
 import asyncio
+from datetime import datetime
 
 from src.engine.state_store import InMemoryStateStore
 from src.schemas.audit import AuditEvent
+from src.schemas.deployment import DeploymentEvent
 from src.schemas.evaluation import EvaluationResult
 from src.schemas.evidence import ProviderType
 from src.schemas.incident import Incident, IncidentFilterParams
@@ -137,6 +139,39 @@ class InMemoryEvaluationStore:
             return [r.model_copy(deep=True) for r in reversed(items)]
 
 
+class InMemoryDeploymentStore:
+    """Async-safe in-memory store for DeploymentEvent records."""
+
+    def __init__(self) -> None:
+        self._lock = asyncio.Lock()
+        self._items: dict[str, DeploymentEvent] = {}
+
+    async def save(self, event: DeploymentEvent) -> None:
+        async with self._lock:
+            self._items[event.deployment_id] = event.model_copy(deep=True)
+
+    async def list_filtered(
+        self,
+        *,
+        service: str | None = None,
+        environment: str | None = None,
+        start_time: datetime | None = None,
+        end_time: datetime | None = None,
+    ) -> list[DeploymentEvent]:
+        async with self._lock:
+            results = list(self._items.values())
+        if service is not None:
+            results = [d for d in results if d.service == service]
+        if environment is not None:
+            results = [d for d in results if d.environment == environment]
+        if start_time is not None:
+            results = [d for d in results if d.deployed_at >= start_time]
+        if end_time is not None:
+            results = [d for d in results if d.deployed_at <= end_time]
+        results.sort(key=lambda d: (d.deployed_at, d.deployment_id), reverse=True)
+        return [d.model_copy(deep=True) for d in results]
+
+
 class InMemoryStoreBundle:
     """Convenience container bundling all in-memory stores."""
 
@@ -147,6 +182,7 @@ class InMemoryStoreBundle:
         self.audit = InMemoryAuditStore()
         self.integrations = InMemoryIntegrationStore()
         self.evaluations = InMemoryEvaluationStore()
+        self.deployments = InMemoryDeploymentStore()
 
     async def health_check(self) -> tuple[bool, str]:
         return True, "in-memory store ready"

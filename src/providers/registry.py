@@ -4,7 +4,9 @@ import asyncio
 import time
 
 from src.config import AppConfig, ProviderEndpointConfig
+from src.persistence.protocols import DeploymentStore
 from src.providers.base import ObservabilityProvider
+from src.providers.deployments import DeploymentAdapter
 from src.providers.loki import LokiProvider
 from src.providers.prometheus import PrometheusProvider
 from src.providers.tempo import TempoProvider
@@ -12,6 +14,7 @@ from src.schemas.evidence import ProviderError, ProviderQuery, ProviderQueryResu
 from src.schemas.integrations import (
     ObservabilityProviderInput,
     ObservabilityProviderView,
+    ProviderCapabilities,
     ProviderConnectivityResult,
 )
 
@@ -22,6 +25,11 @@ def _build_provider(
     timeout: float,
     auth_header: str | None = None,
     auth_token: str | None = None,
+    *,
+    max_response_bytes: int = 5_242_880,
+    max_retries: int = 2,
+    min_prometheus_step_seconds: int = 15,
+    max_tempo_spans: int = 100,
 ) -> ObservabilityProvider:
     if provider_type == ProviderType.LOKI:
         return LokiProvider(
@@ -29,6 +37,8 @@ def _build_provider(
             timeout_seconds=timeout,
             auth_header=auth_header,
             auth_token=auth_token,
+            max_response_bytes=max_response_bytes,
+            max_retries=max_retries,
         )
     if provider_type == ProviderType.PROMETHEUS:
         return PrometheusProvider(
@@ -36,12 +46,18 @@ def _build_provider(
             timeout_seconds=timeout,
             auth_header=auth_header,
             auth_token=auth_token,
+            max_response_bytes=max_response_bytes,
+            max_retries=max_retries,
+            min_step_seconds=min_prometheus_step_seconds,
         )
     return TempoProvider(
         base_url=base_url,
         timeout_seconds=timeout,
         auth_header=auth_header,
         auth_token=auth_token,
+        max_response_bytes=max_response_bytes,
+        max_retries=max_retries,
+        max_spans=max_tempo_spans,
     )
 
 
@@ -52,16 +68,33 @@ class ProviderRegistry:
         self,
         providers: dict[ProviderType, ObservabilityProvider] | None = None,
         timeout_seconds: float = 10.0,
+        *,
+        max_response_bytes: int = 5_242_880,
+        max_retries: int = 2,
+        min_prometheus_step_seconds: int = 15,
+        max_tempo_spans: int = 100,
     ) -> None:
         self._providers: dict[ProviderType, ObservabilityProvider] = dict(providers or {})
         self._timeout = timeout_seconds
+        self._max_response_bytes = max_response_bytes
+        self._max_retries = max_retries
+        self._min_prometheus_step_seconds = min_prometheus_step_seconds
+        self._max_tempo_spans = max_tempo_spans
         self._configs: dict[ProviderType, ObservabilityProviderView] = {}
 
     @classmethod
-    def from_config(cls, config: AppConfig) -> "ProviderRegistry":
+    def from_config(
+        cls, config: AppConfig, *, deployment_store: DeploymentStore | None = None
+    ) -> "ProviderRegistry":
         """Build a registry from AppConfig observability settings."""
         timeout = config.limits.provider_timeout_seconds
-        registry = cls(timeout_seconds=timeout)
+        registry = cls(
+            timeout_seconds=timeout,
+            max_response_bytes=config.limits.max_response_bytes,
+            max_retries=config.limits.max_provider_retries,
+            min_prometheus_step_seconds=config.limits.min_prometheus_step_seconds,
+            max_tempo_spans=config.limits.max_tempo_spans,
+        )
         mapping: dict[ProviderType, ProviderEndpointConfig] = {
             ProviderType.LOKI: config.observability.loki,
             ProviderType.PROMETHEUS: config.observability.prometheus,
@@ -79,8 +112,18 @@ class ProviderRegistry:
             )
             if ep.enabled:
                 registry._providers[ptype] = _build_provider(
-                    ptype, ep.base_url, timeout, ep.auth_header, token
+                    ptype,
+                    ep.base_url,
+                    timeout,
+                    ep.auth_header,
+                    token,
+                    max_response_bytes=config.limits.max_response_bytes,
+                    max_retries=config.limits.max_provider_retries,
+                    min_prometheus_step_seconds=config.limits.min_prometheus_step_seconds,
+                    max_tempo_spans=config.limits.max_tempo_spans,
                 )
+        if deployment_store is not None:
+            registry._providers[ProviderType.DEPLOYMENT] = DeploymentAdapter(deployment_store)
         return registry
 
     def register(self, provider: ObservabilityProvider) -> None:
@@ -105,16 +148,24 @@ class ProviderRegistry:
         self._configs[provider_type] = view
         if cfg.enabled:
             self._providers[provider_type] = _build_provider(
-                provider_type, cfg.base_url, self._timeout, cfg.auth_header, token
+                provider_type,
+                cfg.base_url,
+                self._timeout,
+                cfg.auth_header,
+                token,
+                max_response_bytes=self._max_response_bytes,
+                max_retries=self._max_retries,
+                min_prometheus_step_seconds=self._min_prometheus_step_seconds,
+                max_tempo_spans=self._max_tempo_spans,
             )
         else:
             self._providers.pop(provider_type, None)
         return view
 
     def list_views(self) -> list[ObservabilityProviderView]:
-        """Return secret-safe configuration views for all providers."""
+        """Return secret-safe configuration views for external HTTP LGTM providers."""
         views: list[ObservabilityProviderView] = []
-        for ptype in ProviderType:
+        for ptype in (ProviderType.LOKI, ProviderType.PROMETHEUS, ProviderType.TEMPO):
             if ptype in self._configs:
                 views.append(self._configs[ptype])
             else:
@@ -127,6 +178,17 @@ class ProviderRegistry:
                     )
                 )
         return views
+
+    def get_capabilities(self, provider_type: ProviderType) -> ProviderCapabilities:
+        """Return declared query capabilities for a provider (SPEC-010 §5.5)."""
+        return ProviderCapabilities(
+            provider=provider_type,
+            time_range_query=True,
+            service_filtering=True,
+            exact_id_lookup=provider_type in {ProviderType.TEMPO, ProviderType.DEPLOYMENT},
+            pagination=provider_type == ProviderType.LOKI,
+            read_only=True,
+        )
 
     def available_providers(self) -> list[ProviderType]:
         """Return list of currently registered provider types."""
@@ -169,4 +231,21 @@ class ProviderRegistry:
                 )
             return await provider.query(q)
 
-        return list(await asyncio.gather(*(_run_one(q) for q in queries)))
+        raw_results = await asyncio.gather(*(_run_one(q) for q in queries), return_exceptions=True)
+        normalized: list[ProviderQueryResult] = []
+        for q, res in zip(queries, raw_results, strict=True):
+            if isinstance(res, BaseException):
+                normalized.append(
+                    ProviderQueryResult(
+                        provider=q.provider,
+                        error=ProviderError(
+                            provider=q.provider,
+                            error_code="PROVIDER_EXCEPTION",
+                            message=f"Provider query raised unexpected error: {res}",
+                            retryable=True,
+                        ),
+                    )
+                )
+            else:
+                normalized.append(res)
+        return normalized

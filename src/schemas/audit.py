@@ -20,6 +20,7 @@ class AuditActionType(StrEnum):
     INTEGRATION_UPDATED = "integration_updated"
     SERVICE_MODIFIED = "service_modified"
     EVALUATION_RUN = "evaluation_run"
+    DEPLOYMENT_RECORDED = "deployment_recorded"
 
 
 class AuditEvent(BaseModel):

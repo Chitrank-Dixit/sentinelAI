@@ -15,7 +15,8 @@
         "review_submitted",
         "integration_updated",
         "service_modified",
-        "evaluation_run"
+        "evaluation_run",
+        "deployment_recorded"
       ],
       "title": "AuditActionType",
       "type": "string"

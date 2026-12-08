@@ -1,8 +1,10 @@
 """Repository protocols for SentinelAI domain persistence."""
 
+from datetime import datetime
 from typing import Protocol, runtime_checkable
 
 from src.schemas.audit import AuditEvent
+from src.schemas.deployment import DeploymentEvent
 from src.schemas.evaluation import EvaluationResult
 from src.schemas.evidence import ProviderType
 from src.schemas.incident import Incident, IncidentFilterParams
@@ -71,3 +73,18 @@ class EvaluationStore(Protocol):
 
     async def save_result(self, result: EvaluationResult) -> None: ...
     async def list_results(self, scenario_id: str | None = None) -> list[EvaluationResult]: ...
+
+
+@runtime_checkable
+class DeploymentStore(Protocol):
+    """Persistence interface for DeploymentEvent records (SPEC-010 §10.2)."""
+
+    async def save(self, event: DeploymentEvent) -> None: ...
+    async def list_filtered(
+        self,
+        *,
+        service: str | None = None,
+        environment: str | None = None,
+        start_time: datetime | None = None,
+        end_time: datetime | None = None,
+    ) -> list[DeploymentEvent]: ...

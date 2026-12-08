@@ -11,6 +11,7 @@ from src.schemas.evidence import (
     EvidenceItem,
     EvidenceProvenance,
     EvidenceSourceType,
+    ProviderError,
     ProviderQuery,
     ProviderQueryResult,
     ProviderType,
@@ -29,43 +30,76 @@ class LokiProvider:
         client: httpx.AsyncClient | None = None,
         auth_header: str | None = None,
         auth_token: str | None = None,
+        max_response_bytes: int = 5_242_880,
+        max_retries: int = 2,
     ) -> None:
         self._base_url = base_url.rstrip("/")
         self._timeout = timeout_seconds
         self._client = client
         self._headers = build_auth_headers(auth_header, auth_token)
+        self._max_response_bytes = max_response_bytes
+        self._max_retries = max_retries
 
     async def health_check(self) -> bool:
         """Check Loki readiness endpoint."""
         url = f"{self._base_url}/ready"
         try:
             if self._client is not None:
-                resp = await self._client.get(url, headers=self._headers, timeout=self._timeout)
+                resp = await self._client.get(
+                    url, headers=self._headers, timeout=self._timeout, follow_redirects=False
+                )
                 return resp.status_code == 200
             async with httpx.AsyncClient() as client:
-                resp = await client.get(url, headers=self._headers, timeout=self._timeout)
+                resp = await client.get(
+                    url, headers=self._headers, timeout=self._timeout, follow_redirects=False
+                )
                 return resp.status_code == 200
         except httpx.HTTPError:
             return False
 
     async def query(self, query: ProviderQuery) -> ProviderQueryResult:
         """Query Loki logs and normalize results into redacted EvidenceItems."""
+        if query.end_time <= query.start_time:
+            return ProviderQueryResult(
+                provider=self.provider_type,
+                error=ProviderError(
+                    provider=self.provider_type,
+                    error_code="INVALID_TIME_RANGE",
+                    message="end_time must be strictly greater than start_time",
+                    retryable=False,
+                ),
+            )
         url = f"{self._base_url}/loki/api/v1/query_range"
         params = {
             "query": query.query_expr,
             "start": str(int(query.start_time.timestamp() * 1_000_000_000)),
             "end": str(int(query.end_time.timestamp() * 1_000_000_000)),
             "limit": query.limit,
+            "direction": "backward",
         }
 
         if self._client is not None:
             payload, err = await fetch_provider_json(
-                self._client, self.provider_type, url, params, self._timeout, self._headers
+                self._client,
+                self.provider_type,
+                url,
+                params,
+                self._timeout,
+                self._headers,
+                max_response_bytes=self._max_response_bytes,
+                max_retries=self._max_retries,
             )
         else:
             async with httpx.AsyncClient() as client:
                 payload, err = await fetch_provider_json(
-                    client, self.provider_type, url, params, self._timeout, self._headers
+                    client,
+                    self.provider_type,
+                    url,
+                    params,
+                    self._timeout,
+                    self._headers,
+                    max_response_bytes=self._max_response_bytes,
+                    max_retries=self._max_retries,
                 )
 
         if err is not None or payload is None:

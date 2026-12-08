@@ -14,7 +14,7 @@ services:
     extra_hosts:
       - "host.containers.internal:host-gateway"
     ports:
-      - "8000:8000"
+      - "127.0.0.1:8000:8000"
     command: ["python", "-m", "src.main"]
 
   frontend:
@@ -28,7 +28,7 @@ services:
       - API_INTERNAL_URL=http://app:8000
       - NEXT_PUBLIC_API_BASE_URL=
     ports:
-      - "3000:3000"
+      - "127.0.0.1:3000:3000"
     depends_on:
       - app
 

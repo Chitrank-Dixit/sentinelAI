@@ -12,6 +12,7 @@ class ProviderType(StrEnum):
     LOKI = "loki"
     PROMETHEUS = "prometheus"
     TEMPO = "tempo"
+    DEPLOYMENT = "deployment"
 
 
 class EvidenceSourceType(StrEnum):
@@ -131,3 +132,4 @@ class ProviderQueryResult(BaseModel):
     items: list[EvidenceItem] = Field(default_factory=list)
     error: ProviderError | None = Field(default=None)
     truncated: bool = Field(default=False)
+    limitations: list[str] = Field(default_factory=list)

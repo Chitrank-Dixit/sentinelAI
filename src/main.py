@@ -10,8 +10,10 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
+from src.api.auth_routes import auth_router
 from src.api.errors import is_spec008_path, register_spec008_error_handlers
 from src.api.idempotency import IdempotencyStore
+from src.api.rate_limit import RateLimitMiddleware
 from src.api.routes import router
 from src.api.spec008_routes import api_v1_router, internal_v1_router, spec008_probe_router
 from src.config import AppConfig
@@ -23,6 +25,8 @@ from src.persistence.memory import InMemoryStoreBundle
 from src.providers.registry import ProviderRegistry
 from src.schemas.api import ApiErrorBody, ApiErrorResponse, ApiMeta
 from src.schemas.integrations import ModelProviderView
+from src.security.auth import SessionStore
+from src.security.crypto import SecretCipher
 
 
 class _RequestLimitExceeded(BaseException):
@@ -134,6 +138,33 @@ async def _noop_receive() -> Message:
     return {"type": "http.request", "body": b"", "more_body": False}
 
 
+class SecurityHeadersMiddleware:
+    """Pure ASGI middleware appending baseline security headers without buffering SSE."""
+
+    _HEADERS = (
+        (b"x-content-type-options", b"nosniff"),
+        (b"referrer-policy", b"strict-origin-when-cross-origin"),
+        (b"x-frame-options", b"DENY"),
+    )
+
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+
+        async def send_with_headers(message: Message) -> None:
+            if message["type"] == "http.response.start":
+                resp_headers = list(message.get("headers", []))
+                resp_headers.extend(self._HEADERS)
+                message = {**message, "headers": resp_headers}
+            await send(message)
+
+        await self.app(scope, receive, send_with_headers)
+
+
 class CorrelationIdMiddleware:
     """Pure ASGI middleware propagating X-Correlation-ID without buffering SSE streams."""
 
@@ -185,6 +216,15 @@ def create_app(
     resolved_config = config or AppConfig()
     configure_logging(resolved_config.log_level)
 
+    cipher = (
+        SecretCipher(
+            resolved_config.encryption_key.get_secret_value(),
+            key_id=resolved_config.encryption_key_id,
+        )
+        if resolved_config.encryption_key is not None
+        else None
+    )
+
     db_manager: DatabaseManager | None = None
     if stores is not None:
         resolved_stores = stores
@@ -195,9 +235,11 @@ def create_app(
             resolved_config.database.url,
             echo=resolved_config.database.echo,
         )
-        resolved_stores = SqlStoreBundle(db_manager)
+        resolved_stores = SqlStoreBundle(db_manager, cipher=cipher)
 
-    resolved_providers = providers or ProviderRegistry.from_config(resolved_config)
+    resolved_providers = providers or ProviderRegistry.from_config(
+        resolved_config, deployment_store=resolved_stores.deployments
+    )
     resolved_model = model or DeterministicMockModelClient()
     initial_model_view = ModelProviderView(
         provider=resolved_config.model.provider,
@@ -218,6 +260,11 @@ def create_app(
         app.state.model_client = resolved_model
         app.state.model_config_view = initial_model_view
         app.state.idempotency_store = IdempotencyStore()
+        app.state.secret_cipher = cipher
+        app.state.session_store = SessionStore(
+            idle_timeout_seconds=resolved_config.session_idle_timeout_seconds,
+            absolute_lifetime_seconds=resolved_config.session_absolute_lifetime_seconds,
+        )
         app.state.runner = InvestigationRunner(
             store=resolved_stores.investigations,
             providers=resolved_providers,
@@ -245,16 +292,31 @@ def create_app(
         max_body_bytes=resolved_config.max_request_body_bytes,
         max_query_bytes=resolved_config.max_query_bytes,
     )
+    app.add_middleware(
+        RateLimitMiddleware,
+        auth_limit_per_minute=resolved_config.rate_limit_auth_per_minute,
+        mutation_limit_per_minute=resolved_config.rate_limit_mutation_per_minute,
+    )
+    app.add_middleware(SecurityHeadersMiddleware)
     app.add_middleware(CorrelationIdMiddleware)
     app.add_middleware(
         CORSMiddleware,
         allow_origins=resolved_config.cors_origins,
         allow_credentials=True,
-        allow_methods=["*"],
-        allow_headers=["*"],
+        allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+        allow_headers=[
+            "Authorization",
+            "Content-Type",
+            "Accept",
+            "Idempotency-Key",
+            "Last-Event-ID",
+            "X-Request-ID",
+            "X-Correlation-ID",
+        ],
     )
     app.include_router(router)
     app.include_router(spec008_probe_router)
+    app.include_router(auth_router)
     app.include_router(api_v1_router)
     app.include_router(internal_v1_router)
     return app

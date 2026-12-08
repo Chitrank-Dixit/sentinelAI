@@ -15,6 +15,7 @@ dependencies = [
     "aiosqlite>=0.20.0",
     "alembic>=1.13.0",
     "psycopg[binary]>=3.2.0",
+    "cryptography>=51.0.1",
 ]
 
 [dependency-groups]
@@ -76,4 +77,12 @@ addopts = "-v --strict-markers --tb=short"
 markers = [
     "integration: marks integration tests requiring container services",
     "unit: marks fast unit tests",
+    "component: marks component-level tests",
+    "contract: marks OpenAPI and JSON schema contract tests",
+    "security: marks security and prompt-injection tests",
+    "performance: marks concurrency, payload-limit, and latency tests",
+    "evaluation: marks synthetic evaluation harness tests",
+    "profile_a: marks fast deterministic PR CI tests",
+    "profile_b: marks containerized integration tests",
+    "profile_d: marks scheduled/release AI evaluation tests",
 ]

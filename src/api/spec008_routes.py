@@ -47,6 +47,7 @@ from src.schemas.api import (
     SSEEventEnvelope,
 )
 from src.schemas.audit import AuditActionType, AuditEvent
+from src.schemas.deployment import CreateDeploymentRequest, DeploymentEvent
 from src.schemas.evaluation import EvaluationResult, RunEvaluationRequest, SyntheticScenario
 from src.schemas.evidence import EvidenceItem, EvidenceSourceType, ProviderType
 from src.schemas.incident import (
@@ -75,9 +76,10 @@ from src.schemas.investigation import (
     RCAReport,
 )
 from src.schemas.service import CreateServiceRequest, ServiceRecord, UpdateServiceRequest
+from src.security.auth import require_auth
 
 spec008_probe_router = APIRouter()
-api_v1_router = APIRouter(prefix="/api/v1")
+api_v1_router = APIRouter(prefix="/api/v1", dependencies=[Depends(require_auth)])
 internal_v1_router = APIRouter(
     prefix="/internal/v1",
     dependencies=[Depends(verify_internal_token)],
@@ -1272,6 +1274,97 @@ async def test_model_integration_v1(request: Request) -> JSONResponse:
     return JSONResponse(
         status_code=status.HTTP_200_OK,
         content=_envelope(request, res.model_dump(mode="json")),
+    )
+
+
+# ---------------------------------------------------------------------------
+# Public Deployment Events API (SPEC-010 §10.2, OBS-AC-023)
+# ---------------------------------------------------------------------------
+
+
+@api_v1_router.post(
+    "/deployments",
+    response_model=ApiResponse[DeploymentEvent],
+    status_code=status.HTTP_201_CREATED,
+)
+async def create_deployment_v1(
+    payload: CreateDeploymentRequest,
+    request: Request,
+    idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
+) -> JSONResponse:
+    """Record a deployment event for correlation during investigations."""
+    payload_dict = payload.model_dump(mode="json")
+    payload_hash, cached = _check_idempotency(
+        request, operation="create_deployment", key=idempotency_key, payload=payload_dict
+    )
+    if cached is not None:
+        return cached
+
+    stores = _get_stores(request)
+    dep_id = f"dep-{uuid4().hex[:12]}"
+    event = DeploymentEvent(
+        deployment_id=dep_id,
+        service=payload.service,
+        version=payload.version,
+        environment=payload.environment,
+        source=payload.source,
+        deployed_at=payload.deployed_at,
+        metadata=payload.metadata,
+    )
+    await stores.deployments.save(event)
+    await _audit(
+        request,
+        AuditActionType.DEPLOYMENT_RECORDED,
+        "user",
+        "deployment",
+        dep_id,
+        {"service": payload.service, "version": payload.version},
+    )
+    body = _envelope(request, event.model_dump(mode="json"))
+    _save_idempotency(
+        request,
+        operation="create_deployment",
+        key=idempotency_key,
+        payload_hash=payload_hash,
+        status_code=status.HTTP_201_CREATED,
+        body=body,
+    )
+    return JSONResponse(status_code=status.HTTP_201_CREATED, content=body)
+
+
+@api_v1_router.get(
+    "/deployments",
+    response_model=PaginatedResponse[DeploymentEvent],
+)
+async def list_deployments_v1(
+    request: Request,
+    service: str | None = Query(default=None),
+    environment: str | None = Query(default=None),
+    start_time: Annotated[datetime | None, Query()] = None,
+    end_time: Annotated[datetime | None, Query()] = None,
+    limit: int = Query(default=20, ge=1, le=100),
+    cursor: str | None = Query(default=None),
+) -> JSONResponse:
+    """List recorded deployment events with optional service, environment, and time filters."""
+    stores = _get_stores(request)
+    events = await stores.deployments.list_filtered(
+        service=service,
+        environment=environment,
+        start_time=start_time,
+        end_time=end_time,
+    )
+    page, pagination = paginate_items(
+        events,
+        limit=limit,
+        cursor=cursor,
+        sort_key=lambda d: (d.deployed_at, d.deployment_id),
+        reverse=True,
+    )
+    return JSONResponse(
+        status_code=status.HTTP_200_OK,
+        content=_paginated_envelope(
+            request, [item.model_dump(mode="json") for item in page], pagination
+        ),
     )
 
 

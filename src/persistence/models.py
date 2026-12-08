@@ -87,3 +87,15 @@ class EvaluationResultORM(Base):
     evaluated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), index=True, nullable=False
     )
+
+
+class DeploymentEventORM(Base):
+    __tablename__ = "deployments"
+
+    deployment_id: Mapped[str] = mapped_column(String(128), primary_key=True)
+    service: Mapped[str] = mapped_column(String(128), index=True, nullable=False)
+    environment: Mapped[str] = mapped_column(String(64), index=True, nullable=False)
+    deployed_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), index=True, nullable=False
+    )
+    payload_json: Mapped[str] = mapped_column(Text, nullable=False)

@@ -21,6 +21,7 @@ from src.schemas.api import (
     SSEEventEnvelope,
 )
 from src.schemas.audit import AuditActionType, AuditEvent
+from src.schemas.deployment import CreateDeploymentRequest, DeploymentEvent
 from src.schemas.evaluation import EvaluationMetrics, EvaluationResult, SyntheticScenario
 from src.schemas.evidence import (
     EvidenceFilterParams,
@@ -53,6 +54,7 @@ from src.schemas.integrations import (
     ModelProviderView,
     ObservabilityProviderInput,
     ObservabilityProviderView,
+    ProviderCapabilities,
     ProviderConnectivityResult,
     SystemHealthResponse,
 )
@@ -72,6 +74,7 @@ from src.schemas.investigation import (
     TimelineEvent,
     ToolExecutionRecord,
 )
+from src.schemas.security import AuthUserView, EncryptedSecretEnvelope, LoginRequest
 from src.schemas.service import (
     CreateServiceRequest,
     ServiceRecord,
@@ -97,14 +100,18 @@ __all__ = [
     "ApiResponse",
     "AuditActionType",
     "AuditEvent",
+    "AuthUserView",
     "CancelInvestigationRequest",
     "ClaimType",
     "ContractValidationError",
     "ContractValidationIssue",
     "CreateIncidentRequest",
     "CreateInvestigationRequest",
+    "CreateDeploymentRequest",
     "CreateServiceRequest",
     "DependencyHealth",
+    "DeploymentEvent",
+    "EncryptedSecretEnvelope",
     "EvaluationMetrics",
     "EvaluationResult",
     "EvidenceFilterParams",
@@ -132,6 +139,7 @@ __all__ = [
     "InvestigationState",
     "InvestigationStatus",
     "IterationRecord",
+    "LoginRequest",
     "ModelProviderInput",
     "ModelProviderView",
     "ModelUsageRecord",
@@ -140,6 +148,7 @@ __all__ = [
     "PaginatedResponse",
     "PaginationMeta",
     "PlannedAction",
+    "ProviderCapabilities",
     "ProviderConnectivityResult",
     "ProviderError",
     "ProviderQuery",

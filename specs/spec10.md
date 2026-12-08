@@ -1,11 +1,11 @@
 # SPEC-010: Observability Integration Architecture
 
 **Document ID:** SPEC-010  
-**Version:** 1.0  
-**Status:** Draft for Review  
-**Parent Specifications:** SPEC-001, SPEC-002, SPEC-004, SPEC-005, SPEC-006, SPEC-007, SPEC-008  
+**Version:** 1.1  
+**Status:** Draft for Review (Revised per SPEC-010-review.md)  
+**Parent Specifications:** SPEC-001, SPEC-002, SPEC-004, SPEC-005, SPEC-006, SPEC-007, SPEC-008, SPEC-009  
 **Last Updated:** 2026-12-08  
-**Target Path:** `docs/05-integrations/observability-integration-architecture.md`
+**Target Path:** `specs/spec10.md` (canonical) / `docs/05-integrations/observability-integration-architecture.md`
 
 ---
 
@@ -61,7 +61,7 @@ Grafana dashboards remain useful to engineers, but SentinelAI must not require G
 7. Handle unavailable providers without terminating unrelated evidence retrieval.
 8. Provide predictable timeouts, retries, cancellation, and error classification.
 9. Support multiple observability providers in future versions.
-10. Keep telemetry integration isolated from Python AI orchestration.
+10. Keep telemetry provider adapters isolated behind a clean `src/providers/` abstraction boundary, separated from LangGraph investigation nodes (`SPEC-005 ADR-001`).
 
 ### 2.2 Non-Goals
 
@@ -86,14 +86,13 @@ The MVP will not:
 
 ### 3.1 High-Level Architecture
 
-Go owns the complete observability integration layer.
-
-Python communicates with Go through the internal evidence APIs defined in SPEC-008.
+Per `SPEC-005 v1.1 ADR-001` and `SPEC-008 v1.1 §9.2`, Go owns `provider_configurations`, `services`, and `deployments` domain metadata, while the **Python AI Engine (`src/providers/`)** owns the read-only Grafana LGTM adapters, bounded query execution, and evidence normalization.
 
 ```mermaid
 flowchart TD
-    A[Next.js Frontend] --> B[Go Backend]
-    B --> C[Observability Gateway]
+    A[Next.js Frontend] -->|/api/v1/*| B[Go Control Plane]
+    B -->|Internal Config & Context| M[Python AI Engine]
+    M --> C[ProviderRegistry & Adapters]
 
     C --> D[Loki Adapter]
     C --> E[Prometheus Adapter]
@@ -103,16 +102,14 @@ flowchart TD
     D --> H[Loki]
     E --> I[Prometheus]
     F --> J[Tempo]
-    G --> K[Deployment Event Store]
+    G --> K[(Deployment Store)]
 
     L[OpenTelemetry Collector] --> H
     L --> I
     L --> J
 
-    B <--> M[Python AI Engine]
-    M -->|Internal Evidence APIs| B
-
-    B --> N[(PostgreSQL)]
+    B --> N[(PostgreSQL - sentinel_app)]
+    M --> O[(PostgreSQL - sentinel_ai)]
 ```
 
 The diagram represents logical responsibilities. Deployment and networking details are defined by SPEC-013.
@@ -121,11 +118,10 @@ The diagram represents logical responsibilities. Deployment and networking detai
 
 | Component | Responsibility |
 |---|---|
-| Go backend | Provider configuration, credentials, query execution, normalization, error handling |
-| Observability gateway | Common telemetry retrieval interface |
-| Provider adapters | Provider-specific API communication and response conversion |
-| Python AI Engine | Investigation planning and evidence interpretation |
-| PostgreSQL | Application configuration and relevant domain metadata |
+| Go Control Plane | Public API, `provider_configurations`, `services`, `deployments` metadata, credential storage |
+| Python AI Engine (`src/providers/`) | Read-only LGTM adapters, query validation, bounded execution, redaction, SPEC-007 normalization |
+| LangGraph Workflow | Investigation planning and evidence interpretation (consumes normalized `EvidenceItem`s only) |
+| PostgreSQL | Domain metadata (`sentinel_app`), AI evidence & checkpoints (`sentinel_ai`) |
 | OpenTelemetry Collector | Telemetry reception, processing, and export |
 | Grafana | Visualization and optional dashboard linking |
 
@@ -133,14 +129,13 @@ The diagram represents logical responsibilities. Deployment and networking detai
 
 The following restrictions are mandatory:
 
-- Python must not connect directly to Loki, Prometheus, Tempo, or Grafana.
-- The frontend must not call observability provider APIs directly.
-- Provider credentials must remain in the Go/backend security boundary.
+- The frontend must never call observability provider APIs or Python internal endpoints directly.
+- Provider credentials must never be exposed to the browser, LLM prompts, logs, or evidence provenance.
 - Provider-specific query syntax must not leak into frontend components.
-- AI investigation logic must consume normalized evidence rather than provider-specific raw response structures.
+- LangGraph investigation nodes must consume normalized `EvidenceItem`s rather than provider-specific raw response structures.
 - Go must not implement LangGraph or AI investigation orchestration.
 
-These restrictions preserve the architecture defined by SPEC-005.
+These restrictions preserve the architecture defined by SPEC-005 v1.1 (`ADR-001`).
 
 ---
 
@@ -173,7 +168,7 @@ The Go Loki adapter must support:
 - Provider error classification.
 - Query timeout and cancellation.
 
-The adapter should use the supported Loki HTTP API rather than depending on Grafana dashboard rendering.
+The adapter must use Loki's `/loki/api/v1/query_range` (with nanosecond epoch timestamps, `direction=backward`, and bounded `limit`) rather than depending on Grafana dashboard rendering.
 
 The adapter must preserve:
 
@@ -214,6 +209,8 @@ The Go Prometheus adapter must support:
 - Query step configuration.
 - Bounded response sizes.
 - Query timeout and cancellation.
+
+The Prometheus adapter must target `/api/v1/query` (instant) and `/api/v1/query_range` (range), automatically clamping `step = max((end - start) / 250, min_step)` (where `min_step >= 15s`) so wide windows do not exceed Prometheus's 11,000-sample-per-series limit, and rejecting unbounded regex matchers.
 
 The adapter should preserve:
 
@@ -271,7 +268,7 @@ The adapter must preserve, where available:
 - Provider identity.
 - Query provenance.
 
-The adapter must account for trace sampling.
+The Tempo adapter must target `/api/search` (bounded search) and `/api/traces/{traceID}` (truncating spans and attributes to configured caps before normalization to avoid multi-megabyte OTLP payloads) and account for trace sampling.
 
 **Absence of a trace is not proof that an operation did not occur.** The result may be affected by sampling, retention, ingestion delays, or search limitations.
 
@@ -345,37 +342,17 @@ Provider-specific logic must remain behind a common integration boundary.
 
 The investigation workflow must not need to know whether evidence came from Loki, another log provider, or a future observability platform.
 
-### 5.2 Suggested Go Package Structure
+### 5.2 Provider Adapter Package Structure (`src/providers/`)
 
 ```text
-backend/
-└── internal/
-    └── observability/
-        ├── gateway.go
-        ├── types.go
-        ├── errors.go
-        ├── capabilities.go
-        ├── limits.go
-        ├── registry.go
-        ├── providers/
-        │   ├── loki/
-        │   │   ├── client.go
-        │   │   ├── queries.go
-        │   │   └── mapper.go
-        │   ├── prometheus/
-        │   │   ├── client.go
-        │   │   ├── queries.go
-        │   │   └── mapper.go
-        │   ├── tempo/
-        │   │   ├── client.go
-        │   │   ├── queries.go
-        │   │   └── mapper.go
-        │   └── grafana/
-        │       ├── client.go
-        │       └── datasources.go
-        └── deployments/
-            ├── interface.go
-            └── registry.go
+src/
+└── providers/
+    ├── base.py          # Common ObservabilityProvider protocol & SSRF/limit guards
+    ├── registry.py      # ProviderRegistry, config resolution, connectivity checks
+    ├── loki.py          # Loki HTTP adapter (/loki/api/v1/query_range) + redaction
+    ├── prometheus.py    # Prometheus HTTP adapter (/api/v1/query_range) + step clamping
+    ├── tempo.py         # Tempo HTTP adapter (/api/search, /api/traces/{id}) + span cap
+    └── deployments.py   # Deployment event adapter (records & queries deployment events)
 ```
 
 This is a suggested structure. The implementation may use a simpler organization if it preserves the same boundaries.
@@ -655,7 +632,7 @@ Different providers represent similar information differently.
 
 SentinelAI must convert provider responses into the evidence contracts defined by SPEC-007.
 
-Normalization belongs to the Go integration boundary.
+Normalization belongs to the `src/providers/` adapter boundary (`SPEC-005 ADR-001`).
 
 ### 9.2 Normalization Responsibilities
 
@@ -665,11 +642,11 @@ The integration layer must preserve, where available:
 - Source provider.
 - Source identifier.
 - Service association.
-- Observation timestamp.
+- Observation timestamp (or `timestamp_available: false`).
 - Collection timestamp.
 - Relevant time range.
-- Normalized content.
-- Relevant source metadata.
+- Normalized content (`snippet <= 2000` chars) with deterministic secret/token redaction applied (`redacted: true` per `SPEC-007 v1.1`).
+- Relevant source metadata (`attributes` bounded per `SPEC-007`).
 - Query provenance.
 - Collection limitations.
 
@@ -735,9 +712,9 @@ SentinelAI must define a separate deployment event source.
 
 ### 10.2 MVP Approach
 
-The MVP should support a simple deployment event registry or ingestion mechanism owned by Go.
+The MVP must support a deployment event registry and ingestion API (`POST /api/v1/deployments` and `GET /api/v1/deployments`) backed by `DeploymentStore` / `DeploymentAdapter` (`SPEC-004 §4.4`, `SPEC-007`).
 
-It should be capable of recording:
+It records and queries:
 
 - Service identifier.
 - Deployment identifier.
@@ -799,23 +776,11 @@ The implementation must use typed errors or an equivalent structured classificat
 
 ### 11.2 Retry Strategy
 
-Retries must be bounded.
+Retries must be bounded (default max `2` retries with exponential backoff `0.5s, 1.0s`, honoring `Retry-After` up to `5s` when rate-limited, and never exceeding the per-task deadline).
 
-Appropriate retry candidates may include:
+Appropriate retry candidates include `502`, `503`, `504`, `429`, and transient network timeouts/connect errors.
 
-- Temporary network failures.
-- Transient provider errors.
-- Temporary rate limiting, when retry guidance is available.
-
-Do not retry indefinitely.
-
-Do not automatically retry:
-
-- Invalid queries.
-- Authentication failures.
-- Authorization failures.
-- Unsupported capabilities.
-- Explicitly cancelled requests.
+Do not automatically retry `400`, `401`, `403`, `404`, unsupported capabilities, or explicitly cancelled requests.
 
 Retries must respect the overall investigation deadline.
 
@@ -916,15 +881,13 @@ The exact configuration API operations must be defined consistently with SPEC-00
 
 ### 13.1 Health Information
 
-SentinelAI should expose provider health information such as:
+SentinelAI exposes provider configuration and connectivity status aligned with `SPEC-008 v1.1` (`ObservabilityProviderView` and `ProviderConnectivityResult`), including:
 
-- Configured or not configured.
-- Enabled or disabled.
-- Last connectivity check.
-- Last successful query.
-- Last failure category.
-- Provider capabilities.
-- Current availability state.
+- Provider type (`loki`, `prometheus`, `tempo`).
+- Enabled or disabled state.
+- Base URL and masked credential indicator (`has_auth_token`).
+- `max_results_per_query`.
+- Connectivity check outcome (`target`, `healthy`, `message`).
 
 Do not expose credentials or sensitive endpoint details unnecessarily.
 
@@ -963,18 +926,16 @@ Detailed application observability requirements are defined in SPEC-014.
 
 ### 14.1 Resource Limits
 
-The integration layer must use configurable limits for:
+The integration layer must enforce configurable limits aligned with `SPEC-006 v1.1 §13.3`:
 
-- Query execution duration.
-- Maximum query time range.
-- Maximum returned records.
-- Maximum response size.
-- Maximum concurrent requests.
-- Maximum retries.
-- Maximum requests per investigation.
-- Maximum total evidence collection duration.
-
-These limits must be consistent with the execution budgets in SPEC-006.
+- Per-query execution timeout: default `10s` (range `0.1s–120s`).
+- Maximum query time range: default `24h` (`86400s`).
+- Maximum returned records per query: default `50` (max `500`), capped at `100` `EvidenceItem`s per investigation.
+- Maximum response body size: default `5 MiB` (`5_242_880` bytes).
+- Minimum Prometheus query step: `15s` (auto-clamped for wide ranges).
+- Maximum concurrent provider requests: default `4` per investigation.
+- Maximum retries: `2` within task deadline.
+- Maximum evidence snippet length: `2000` characters (`SPEC-007`).
 
 ### 14.2 Memory Management
 
@@ -1030,22 +991,20 @@ The backend must prevent requests to unintended internal or external destination
 
 Requirements include:
 
-- Restrict provider endpoint configuration to permitted URL schemes.
+- Restrict provider endpoint configuration to `http://` and `https://` URL schemes only.
 - Validate hostname and endpoint configuration.
-- Prevent unintended server-side request forgery.
-- Restrict access to sensitive internal network destinations.
+- Block link-local cloud metadata endpoints (`169.254.169.254`, `169.254.0.0/16`, `fd00:ec2::254`) while permitting explicit self-hosted Podman Compose / private network service endpoints (`loki`, `prometheus`, `tempo`, `host.containers.internal`).
 - Apply TLS validation where applicable.
-- Avoid following arbitrary redirects to untrusted destinations.
+- Disable automatic HTTP redirects (`follow_redirects = false`) to prevent redirect-based SSRF.
 - Enforce request timeouts.
 
-The security specification, SPEC-011, must define the authoritative security controls.
+The security specification, SPEC-011, defines additional enterprise security controls.
 
 ### 15.2 Authentication and Authorization
 
 - Use provider-supported authentication methods.
 - Do not embed provider credentials in query strings.
-- Do not expose credentials to Python.
-- Do not expose credentials to the browser.
+- Never expose credentials to LLM prompts, logs, evidence provenance, or the browser.
 - Restrict provider configuration operations to authorized backend operations.
 - Use read-only credentials wherever possible.
 
@@ -1223,8 +1182,8 @@ External credentials must not be required for normal automated testing.
 
 | ID | Acceptance criterion | Verification |
 |---|---|---|
-| OBS-AC-001 | Go owns observability provider integrations | Architecture review |
-| OBS-AC-002 | Python accesses telemetry only through Go internal APIs | Architecture review |
+| OBS-AC-001 | Provider adapters are isolated behind `src/providers/` (`SPEC-005 ADR-001`) while Go owns configuration/domain metadata | Architecture review |
+| OBS-AC-002 | LangGraph nodes consume normalized `EvidenceItem`s via `ProviderRegistry` rather than raw provider responses | Architecture review |
 | OBS-AC-003 | Frontend has no direct observability provider access | Security review |
 | OBS-AC-004 | Loki adapter supports bounded log retrieval | Integration test |
 | OBS-AC-005 | Prometheus adapter supports instant queries | Integration test |
@@ -1247,12 +1206,14 @@ External credentials must not be required for normal automated testing.
 | OBS-AC-022 | Grafana unavailability does not prevent direct backend queries | Integration test |
 | OBS-AC-023 | Deployment events have a separate source and retrieval path | Integration test |
 | OBS-AC-024 | Telemetry content is treated as untrusted data | Security test |
-| OBS-AC-025 | Provider credentials are not exposed to the frontend or AI Engine | Security test |
+| OBS-AC-025 | Provider credentials are never exposed to the frontend, LLM prompts, logs, or provenance | Security test |
 | OBS-AC-026 | Provider integration is read-only | Security review |
 | OBS-AC-027 | Integration tests run in the local Podman environment | Environment test |
 | OBS-AC-028 | Synthetic incident scenarios produce retrievable evidence | E2E test |
-| OBS-AC-029 | Large telemetry responses do not create unbounded memory usage | Load test |
+| OBS-AC-029 | Large telemetry responses (`> 5 MiB`) and wide PromQL ranges are bounded without OOM | Load / unit test |
 | OBS-AC-030 | Provider health is distinguishable from evidence availability | Integration test |
+| OBS-AC-031 | SSRF guards reject non-HTTP schemes, cloud metadata IPs (`169.254.169.254`), and disable redirects | Security test |
+| OBS-AC-032 | Normalized `EvidenceItem`s redact sensitive tokens and set `redacted = true` | Unit test |
 
 ---
 
@@ -1326,7 +1287,11 @@ Also verify whether provider configuration and connectivity-check operations hav
 
 If they are missing, propose an explicit API contract update rather than implementing undocumented endpoints.
 
-### 20.6 SPEC-011: Security
+### 20.6 SPEC-009: UI/UX and Frontend Architecture
+
+Confirm that provider configuration, masked secret indicators (`has_auth_token`), connectivity tests, and partial-failure vs empty-result semantics align with `SPEC-009 v1.1 §6.11` and `§9.1`.
+
+### 20.7 SPEC-011: Security
 
 Resolve:
 
@@ -1382,5 +1347,6 @@ Material architecture changes require an ADR.
 | Version | Date | Description |
 |---|---|---|
 | 1.0 | 2026-12-08 | Initial observability integration architecture specification |
+| 1.1 | 2026-12-08 | Resolved SPEC-010-review.md findings: aligned LGTM adapter ownership with `SPEC-005 ADR-001` & `SPEC-008 v1.1` (`src/providers/`), added deployment event API/adapter contracts (`POST/GET /api/v1/deployments`), specified concrete numeric limits (`10s` timeout, `5 MiB` body, `15s` min PromQL step + auto-clamping, Tempo span truncation, `4` concurrent requests, `2` retries), specified SSRF/redirect/metadata-IP rules (`OBS-AC-031`), mandated normalization redaction (`OBS-AC-032`), aligned `ObservabilityProviderView` diagnostics, and added `SPEC-009` dependency |
 
 **End of SPEC-010**

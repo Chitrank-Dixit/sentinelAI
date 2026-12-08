@@ -1,0 +1,14 @@
+{
+  "/_not-found/page": "/_not-found",
+  "/incidents/page": "/incidents",
+  "/incidents/[incidentId]/page": "/incidents/[incidentId]",
+  "/evaluations/page": "/evaluations",
+  "/incidents/new/page": "/incidents/new",
+  "/services/page": "/services",
+  "/page": "/",
+  "/settings/page": "/settings",
+  "/services/[serviceId]/page": "/services/[serviceId]",
+  "/settings/integrations/page": "/settings/integrations",
+  "/investigations/[investigationId]/page": "/investigations/[investigationId]",
+  "/settings/models/page": "/settings/models"
+}
