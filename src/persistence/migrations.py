@@ -2,12 +2,12 @@
 
 from pathlib import Path
 
-from alembic import command
 from alembic.config import Config
 from alembic.runtime.migration import MigrationContext
 from alembic.script import ScriptDirectory
 from sqlalchemy import create_engine, text
 
+from alembic import command
 from src.schemas.ops import MigrationStatus
 
 _MIGRATION_LOCK_KEY = 736_429_101

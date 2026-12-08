@@ -212,7 +212,9 @@ async def test_liveness_and_readiness_probes() -> None:
     # Optional model provider without base_url -> model_provider="degraded", overall still ready (200)
     cfg = AppConfig(
         app_env="development",
-        model=ModelConfig(provider=ModelProviderType.OLLAMA, model_name="qwen2.5:7b", base_url=None),
+        model=ModelConfig(
+            provider=ModelProviderType.OLLAMA, model_name="qwen2.5:7b", base_url=None
+        ),
     )
     stores = InMemoryStoreBundle()
     app = create_app(config=cfg, stores=stores)
@@ -447,8 +449,8 @@ async def test_backup_and_restore_with_encrypted_credentials(tmp_path: Path) -> 
         key_id="v1",
         backup_id="bkp-test-001",
     )
-    assert Path(backup_res.archive_path).exists()
-    assert Path(backup_res.manifest_path).exists()
+    assert await asyncio.to_thread(Path(backup_res.archive_path).exists)
+    assert await asyncio.to_thread(Path(backup_res.manifest_path).exists)
 
     # 1. Restore with matching SecretCipher -> passes
     dst_db_ok = tmp_path / "restored_ok.db"
@@ -496,10 +498,11 @@ async def test_backup_and_restore_with_encrypted_credentials(tmp_path: Path) -> 
         conn.execute("CREATE TABLE sentinel_marker (id INTEGER PRIMARY KEY)")
         conn.execute("INSERT INTO sentinel_marker (id) VALUES (42)")
         conn.commit()
-    original_bytes = sentinel_db.read_bytes()
+    original_bytes = await asyncio.to_thread(sentinel_db.read_bytes)
 
     archive_file = Path(backup_res.archive_path)
-    archive_file.write_bytes(archive_file.read_bytes() + b"corrupted-tail")
+    corrupt_bytes = (await asyncio.to_thread(archive_file.read_bytes)) + b"corrupted-tail"
+    await asyncio.to_thread(archive_file.write_bytes, corrupt_bytes)
 
     ver_corrupt = await restore_backup(
         Path(backup_res.manifest_path),
@@ -508,7 +511,7 @@ async def test_backup_and_restore_with_encrypted_credentials(tmp_path: Path) -> 
     )
     assert ver_corrupt.passed is False
     assert ver_corrupt.checksum_verified is False
-    assert sentinel_db.read_bytes() == original_bytes
+    assert await asyncio.to_thread(sentinel_db.read_bytes) == original_bytes
 
 
 # ---------------------------------------------------------------------------

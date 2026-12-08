@@ -139,7 +139,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Run SentinelAI deployment smoke tests")
     parser.add_argument("--target-url", default="http://127.0.0.1:8000")
     parser.add_argument("--internal-token", default=None)
-    parser.add_argument("--mock-model", action="store_true", default=True)
+    parser.add_argument("--mock-model", action=argparse.BooleanOptionalAction, default=True)
     args = parser.parse_args(argv)
 
     report = asyncio.run(

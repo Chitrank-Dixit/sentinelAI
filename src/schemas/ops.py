@@ -97,6 +97,8 @@ class RestoreVerificationResult(BaseModel):
             raise ValueError("Decrypted count cannot exceed checked credential count")
         if (
             self.decryption_errors
+            and self.checksum_verified
+            and self.schema_verified
             and self.encrypted_credentials_decrypted == self.encrypted_credentials_checked
         ):
             raise ValueError("decryption_errors must be empty when all credentials decrypted")

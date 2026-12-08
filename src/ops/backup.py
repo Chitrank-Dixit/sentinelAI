@@ -271,7 +271,9 @@ async def restore_backup(
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="SentinelAI atomic backup and restore verification")
+    parser = argparse.ArgumentParser(
+        description="SentinelAI atomic backup and restore verification"
+    )
     sub = parser.add_subparsers(dest="command", required=True)
 
     p_bak = sub.add_parser("backup", help="Create an atomic backup")
@@ -299,14 +301,8 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps(res.model_dump(mode="json"), indent=2))
         return 0
 
-    cipher = (
-        SecretCipher(args.encryption_key, key_id=args.key_id)
-        if args.encryption_key
-        else None
-    )
-    ver = asyncio.run(
-        restore_backup(Path(args.manifest), args.target_database_url, cipher=cipher)
-    )
+    cipher = SecretCipher(args.encryption_key, key_id=args.key_id) if args.encryption_key else None
+    ver = asyncio.run(restore_backup(Path(args.manifest), args.target_database_url, cipher=cipher))
     print(json.dumps(ver.model_dump(mode="json"), indent=2))
     return 0 if ver.passed else 1
 
