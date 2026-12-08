@@ -136,6 +136,7 @@ class DeterministicMockModelClient:
             ProviderType.LOKI: EvidenceSourceType.LOG,
             ProviderType.PROMETHEUS: EvidenceSourceType.METRIC,
             ProviderType.TEMPO: EvidenceSourceType.TRACE,
+            ProviderType.DEPLOYMENT: EvidenceSourceType.DEPLOYMENT,
         }
         if incident.affected_services:
             actions = [

@@ -216,10 +216,14 @@ def create_app(
     resolved_config = config or AppConfig()
     configure_logging(resolved_config.log_level)
 
+    previous_keys = {
+        k: v.get_secret_value() for k, v in resolved_config.encryption_previous_keys.items()
+    }
     cipher = (
         SecretCipher(
             resolved_config.encryption_key.get_secret_value(),
             key_id=resolved_config.encryption_key_id,
+            previous_keys=previous_keys,
         )
         if resolved_config.encryption_key is not None
         else None
@@ -265,6 +269,8 @@ def create_app(
             idle_timeout_seconds=resolved_config.session_idle_timeout_seconds,
             absolute_lifetime_seconds=resolved_config.session_absolute_lifetime_seconds,
         )
+        app.state.shutting_down = False
+        app.state.migration_ready = True
         app.state.runner = InvestigationRunner(
             store=resolved_stores.investigations,
             providers=resolved_providers,
@@ -276,8 +282,10 @@ def create_app(
             service_store=resolved_stores.services,
             audit_store=resolved_stores.audit,
         )
-        await app.state.runner.recover_interrupted()
+        await app.state.runner.recover_interrupted(mode=resolved_config.startup_recovery_mode)
         yield
+        app.state.shutting_down = True
+        await app.state.runner.shutdown(grace_seconds=resolved_config.shutdown_grace_seconds)
         if db_manager is not None:
             await db_manager.close()
 

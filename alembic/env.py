@@ -19,7 +19,7 @@ target_metadata = Base.metadata
 
 
 def _get_url() -> str:
-    return AppConfig().database.url
+    return config.get_main_option("sqlalchemy.url") or AppConfig().database.url
 
 
 def run_migrations_offline() -> None:
@@ -55,6 +55,10 @@ async def run_async_migrations() -> None:
 
 def run_migrations_online() -> None:
     """Run migrations in 'online' mode."""
+    connectable = config.attributes.get("connection")
+    if connectable is not None:
+        do_run_migrations(connectable)
+        return
     asyncio.run(run_async_migrations())
 
 

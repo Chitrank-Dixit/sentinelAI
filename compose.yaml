@@ -8,19 +8,38 @@ services:
       - sentinel_data:/app/data:Z
     environment:
       - PYTHONUNBUFFERED=1
-      - SENTINEL_APP_ENV=development
-      - SENTINEL_DATABASE__URL=sqlite+aiosqlite:////app/data/sentinel.db
+      - SENTINEL_APP_ENV=${SENTINEL_APP_ENV:-development}
+      - SENTINEL_DATABASE__URL=${SENTINEL_DATABASE__URL:-sqlite+aiosqlite:////app/data/sentinel.db}
       - SENTINEL_INTERNAL_TOKEN=${SENTINEL_INTERNAL_TOKEN:-}
+      - SENTINEL_ENCRYPTION_KEY=${SENTINEL_ENCRYPTION_KEY:-}
+      - SENTINEL_STARTUP_RECOVERY_MODE=${SENTINEL_STARTUP_RECOVERY_MODE:-resume}
     extra_hosts:
       - "host.containers.internal:host-gateway"
     ports:
       - "127.0.0.1:8000:8000"
+    security_opt:
+      - "no-new-privileges:true"
+    cap_drop:
+      - ALL
+    stop_grace_period: 30s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:8000/readyz || exit 1"]
+      interval: 15s
+      timeout: 5s
+      start_period: 15s
+      retries: 3
     command: ["python", "-m", "src.main"]
 
   frontend:
     build:
       context: ./frontend
       dockerfile: Containerfile
+    profiles: ["web", "full"]
     volumes:
       - ./frontend:/app:Z
       - /app/node_modules
@@ -29,26 +48,127 @@ services:
       - NEXT_PUBLIC_API_BASE_URL=
     ports:
       - "127.0.0.1:3000:3000"
+    security_opt:
+      - "no-new-privileges:true"
+    cap_drop:
+      - ALL
     depends_on:
-      - app
+      app:
+        condition: service_healthy
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:3000/ >/dev/null 2>&1 || exit 1"]
+      interval: 15s
+      timeout: 5s
+      start_period: 20s
+      retries: 3
 
   postgres:
     image: docker.io/library/postgres:16-alpine
     profiles: ["postgres"]
     environment:
       - POSTGRES_USER=sentinel
-      - POSTGRES_PASSWORD=sentinel
+      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD:-sentinel}
       - POSTGRES_DB=sentinel
     volumes:
       - postgres_data:/var/lib/postgresql/data:Z
     ports:
-      - "5432:5432"
+      - "127.0.0.1:5432:5432"
+    security_opt:
+      - "no-new-privileges:true"
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U sentinel"]
       interval: 5s
       timeout: 5s
       retries: 5
 
+  loki:
+    image: docker.io/grafana/loki:3.0.0
+    profiles: ["observability", "full"]
+    ports:
+      - "127.0.0.1:3100:3100"
+    volumes:
+      - sentinel_loki_data:/loki:Z
+    security_opt:
+      - "no-new-privileges:true"
+    cap_drop:
+      - ALL
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:3100/ready >/dev/null 2>&1 || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+
+  prometheus:
+    image: docker.io/prom/prometheus:v2.54.1
+    profiles: ["observability", "full"]
+    ports:
+      - "127.0.0.1:9090:9090"
+    volumes:
+      - sentinel_prometheus_data:/prometheus:Z
+    security_opt:
+      - "no-new-privileges:true"
+    cap_drop:
+      - ALL
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:9090/-/ready >/dev/null 2>&1 || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+
+  tempo:
+    image: docker.io/grafana/tempo:2.6.1
+    profiles: ["observability", "full"]
+    ports:
+      - "127.0.0.1:3200:3200"
+    volumes:
+      - sentinel_tempo_data:/var/tempo:Z
+    security_opt:
+      - "no-new-privileges:true"
+    cap_drop:
+      - ALL
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:3200/ready >/dev/null 2>&1 || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+
+  grafana:
+    image: docker.io/grafana/grafana:11.2.2
+    profiles: ["observability", "full"]
+    ports:
+      - "127.0.0.1:3001:3000"
+    volumes:
+      - sentinel_grafana_data:/var/lib/grafana:Z
+    security_opt:
+      - "no-new-privileges:true"
+    cap_drop:
+      - ALL
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:3000/api/health >/dev/null 2>&1 || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+
+  otel-collector:
+    image: docker.io/otel/opentelemetry-collector-contrib:0.111.0
+    profiles: ["observability", "full"]
+    ports:
+      - "127.0.0.1:4317:4317"
+      - "127.0.0.1:4318:4318"
+    security_opt:
+      - "no-new-privileges:true"
+    cap_drop:
+      - ALL
+
 volumes:
   sentinel_data:
   postgres_data:
+  sentinel_loki_data:
+  sentinel_prometheus_data:
+  sentinel_tempo_data:
+  sentinel_grafana_data:

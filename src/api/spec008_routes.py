@@ -75,6 +75,7 @@ from src.schemas.investigation import (
     InvestigationStatus,
     RCAReport,
 )
+from src.schemas.ops import HealthProbeResponse
 from src.schemas.service import CreateServiceRequest, ServiceRecord, UpdateServiceRequest
 from src.security.auth import require_auth
 
@@ -153,6 +154,8 @@ def _paginated_envelope(request: Request, items: list[Any], pagination: Any) -> 
 async def _build_readiness_response(request: Request) -> JSONResponse:
     cfg = request.app.state.config
     stores = _get_stores(request)
+    shutting_down = bool(getattr(request.app.state, "shutting_down", False))
+    migration_ready = bool(getattr(request.app.state, "migration_ready", True))
     db_status: str = "healthy"
     try:
         await stores.incidents.list_filtered()
@@ -165,9 +168,11 @@ async def _build_readiness_response(request: Request) -> JSONResponse:
     checks = {
         "database": db_status,
         "checkpoint_store": db_status,
+        "migrations": "healthy" if migration_ready else "unhealthy",
+        "lifecycle": "unhealthy" if shutting_down else "healthy",
         "model_provider": model_status,
     }
-    if db_status == "unhealthy":
+    if db_status == "unhealthy" or not migration_ready or shutting_down:
         body = HealthCheckResponse(status="not_ready", version=cfg.version, checks=checks)
         return JSONResponse(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE, content=body.model_dump(mode="json")
@@ -178,8 +183,32 @@ async def _build_readiness_response(request: Request) -> JSONResponse:
 
 
 # ---------------------------------------------------------------------------
-# Health & Readiness Probes (SPEC-008 §16)
+# Health & Readiness Probes (SPEC-008 §16, SPEC-013 §12)
 # ---------------------------------------------------------------------------
+
+
+@spec008_probe_router.get("/healthz", response_model=HealthProbeResponse)
+async def liveness_healthz(request: Request) -> HealthProbeResponse:
+    """Process liveness probe (unauthenticated, independent of external providers)."""
+    cfg = request.app.state.config
+    return HealthProbeResponse(
+        status="alive",
+        version=cfg.version,
+        build_id=cfg.build_id,
+        checks={"process": "healthy"},
+    )
+
+
+@spec008_probe_router.get("/readyz", response_model=HealthCheckResponse)
+async def readiness_readyz(request: Request) -> JSONResponse:
+    """Canonical readiness probe (unauthenticated, 200 or 503)."""
+    return await _build_readiness_response(request)
+
+
+@spec008_probe_router.get("/api/v1/health", response_model=HealthCheckResponse)
+async def public_api_v1_health(request: Request) -> JSONResponse:
+    """Public API readiness probe (unauthenticated, 200 or 503)."""
+    return await _build_readiness_response(request)
 
 
 @spec008_probe_router.get("/ready", response_model=HealthCheckResponse)

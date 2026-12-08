@@ -17,6 +17,9 @@ class ModelProviderType(StrEnum):
     ANTHROPIC = "anthropic"
 
 
+from src.schemas.ops import StartupRecoveryMode  # noqa: E402
+
+
 class ExecutionLimits(BaseModel):
     """Runtime execution guardrails enforced per investigation (SPEC-001 §6.7, SPEC-002)."""
 
@@ -130,6 +133,15 @@ class AppConfig(BaseSettings):
     cookie_secure: bool = Field(default=False)
     encryption_key: SecretStr | None = Field(default=None)
     encryption_key_id: str = Field(default="v1", min_length=1, max_length=32)
+    encryption_previous_keys: dict[str, SecretStr] = Field(
+        default_factory=dict,
+        validation_alias="SENTINEL_ENCRYPTION_KEYS",
+    )
+    startup_recovery_mode: StartupRecoveryMode = Field(default=StartupRecoveryMode.RESUME)
+    shutdown_grace_seconds: float = Field(default=25.0, gt=0.0, le=300.0)
+    max_sse_connections: int = Field(default=10, ge=1, le=200)
+    max_concurrent_investigations: int = Field(default=4, ge=1, le=64)
+    max_concurrent_provider_requests: int = Field(default=4, ge=1, le=32)
     rate_limit_auth_per_minute: int = Field(default=10, ge=1, le=1000)
     rate_limit_mutation_per_minute: int = Field(default=60, ge=1, le=10000)
     internal_token: SecretStr | None = Field(default=None)

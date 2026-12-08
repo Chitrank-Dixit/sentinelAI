@@ -38,6 +38,7 @@ from src.schemas.investigation import (
     InvestigationState,
     InvestigationStatus,
 )
+from src.schemas.ops import RecoveryReport, StartupRecoveryMode
 
 
 class InvestigationNotFoundError(KeyError):
@@ -509,9 +510,13 @@ class InvestigationRunner:
             )
         return None
 
-    async def recover_interrupted(self) -> list[str]:
-        """Recover investigations left in RUNNING or QUEUED state after a process restart."""
-        recovered_ids: list[str] = []
+    async def recover_interrupted_report(
+        self, mode: StartupRecoveryMode = StartupRecoveryMode.RESUME
+    ) -> RecoveryReport:
+        """Reconcile investigations left in RUNNING or QUEUED state after a process restart."""
+        resumed_ids: list[str] = []
+        paused_ids: list[str] = []
+        failed_ids: list[str] = []
         all_states = await self._store.list_all()
         for state in all_states:
             if (
@@ -545,6 +550,27 @@ class InvestigationRunner:
                         resource_id=state.investigation_id,
                         details={"reason": invalid_reason},
                     )
+                    failed_ids.append(state.investigation_id)
+                    continue
+
+                if mode == StartupRecoveryMode.PAUSE:
+                    now = datetime.now(UTC)
+                    paused = state.model_copy(
+                        update={
+                            "status": InvestigationStatus.PAUSED,
+                            "current_step": "paused_on_recovery",
+                            "updated_at": now,
+                        }
+                    )
+                    await self._store.save(paused)
+                    self._emit_event(
+                        state.investigation_id,
+                        InvestigationEventType.INVESTIGATION_RESUMED,
+                        paused.status,
+                        paused.current_step,
+                        "Reconciled interrupted investigation to PAUSED on startup",
+                    )
+                    paused_ids.append(state.investigation_id)
                     continue
 
                 self._emit_event(
@@ -555,8 +581,58 @@ class InvestigationRunner:
                     "Recovered interrupted investigation on startup",
                 )
                 self._launch_task(state)
-                recovered_ids.append(state.investigation_id)
-        return recovered_ids
+                resumed_ids.append(state.investigation_id)
+
+        return RecoveryReport(
+            mode=mode,
+            resumed_ids=resumed_ids,
+            paused_ids=paused_ids,
+            failed_ids=failed_ids,
+        )
+
+    async def recover_interrupted(
+        self, mode: StartupRecoveryMode = StartupRecoveryMode.RESUME
+    ) -> list[str]:
+        """Recover investigations left in RUNNING or QUEUED state after a process restart."""
+        report = await self.recover_interrupted_report(mode=mode)
+        return [*report.resumed_ids, *report.paused_ids]
+
+    async def shutdown(self, grace_seconds: float = 25.0) -> list[str]:
+        """Gracefully drain active tasks or checkpoint them as PAUSED before exit."""
+        active = {inv_id: task for inv_id, task in self._tasks.items() if not task.done()}
+        if not active:
+            return []
+
+        for inv_id in active:
+            ev = self._cancel_events.get(inv_id)
+            if ev is not None:
+                ev.set()
+
+        done, pending = await asyncio.wait(active.values(), timeout=grace_seconds)
+        for task in pending:
+            task.cancel()
+        if pending:
+            await asyncio.gather(*pending, return_exceptions=True)
+
+        paused_ids: list[str] = []
+        for inv_id in active:
+            state = await self._store.get(inv_id)
+            if state is not None and state.status in {
+                InvestigationStatus.RUNNING,
+                InvestigationStatus.QUEUED,
+                InvestigationStatus.CANCELLED,
+            }:
+                now = datetime.now(UTC)
+                paused = state.model_copy(
+                    update={
+                        "status": InvestigationStatus.PAUSED,
+                        "current_step": "paused_on_shutdown",
+                        "updated_at": now,
+                    }
+                )
+                await self._store.save(paused)
+                paused_ids.append(inv_id)
+        return paused_ids
 
     async def wait_for_completion(self, investigation_id: str) -> InvestigationState:
         """Await the background task for an investigation."""
