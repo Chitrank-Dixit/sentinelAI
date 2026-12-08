@@ -1,0 +1,356 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://sentinelai.local/schemas/v1/evaluation/synthetic-scenario.schema.json",
+  "$defs": {
+    "EvidenceItem": {
+      "additionalProperties": false,
+      "description": "Normalized, size-bounded observability evidence item.",
+      "properties": {
+        "evidence_id": {
+          "maxLength": 128,
+          "minLength": 1,
+          "title": "Evidence Id",
+          "type": "string"
+        },
+        "schema_version": {
+          "default": "1.0",
+          "maxLength": 32,
+          "minLength": 1,
+          "title": "Schema Version",
+          "type": "string"
+        },
+        "investigation_id": {
+          "anyOf": [
+            {
+              "maxLength": 128,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Investigation Id"
+        },
+        "source_type": {
+          "$ref": "#/$defs/EvidenceSourceType"
+        },
+        "service": {
+          "maxLength": 128,
+          "minLength": 1,
+          "title": "Service",
+          "type": "string"
+        },
+        "timestamp": {
+          "anyOf": [
+            {
+              "format": "date-time",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Timestamp"
+        },
+        "timestamp_available": {
+          "default": true,
+          "title": "Timestamp Available",
+          "type": "boolean"
+        },
+        "is_observed": {
+          "default": true,
+          "description": "True for directly observed telemetry; False for AI investigation observations",
+          "title": "Is Observed",
+          "type": "boolean"
+        },
+        "summary": {
+          "maxLength": 512,
+          "minLength": 1,
+          "title": "Summary",
+          "type": "string"
+        },
+        "snippet": {
+          "description": "Bounded, untrusted telemetry excerpt",
+          "maxLength": 2000,
+          "title": "Snippet",
+          "type": "string"
+        },
+        "redacted": {
+          "default": false,
+          "title": "Redacted",
+          "type": "boolean"
+        },
+        "attributes": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "title": "Attributes",
+          "type": "object"
+        },
+        "provenance": {
+          "$ref": "#/$defs/EvidenceProvenance"
+        },
+        "collected_at": {
+          "anyOf": [
+            {
+              "format": "date-time",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Collected At"
+        },
+        "limitations": {
+          "anyOf": [
+            {
+              "maxLength": 512,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Limitations"
+        }
+      },
+      "required": [
+        "evidence_id",
+        "source_type",
+        "service",
+        "summary",
+        "snippet",
+        "provenance"
+      ],
+      "title": "EvidenceItem",
+      "type": "object"
+    },
+    "EvidenceProvenance": {
+      "additionalProperties": false,
+      "description": "Source provenance metadata for a retrieved evidence item.",
+      "properties": {
+        "provider": {
+          "$ref": "#/$defs/ProviderType"
+        },
+        "query": {
+          "maxLength": 1024,
+          "minLength": 1,
+          "title": "Query",
+          "type": "string"
+        },
+        "retrieved_at": {
+          "format": "date-time",
+          "title": "Retrieved At",
+          "type": "string"
+        },
+        "raw_ref": {
+          "anyOf": [
+            {
+              "maxLength": 512,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Raw Ref"
+        }
+      },
+      "required": [
+        "provider",
+        "query"
+      ],
+      "title": "EvidenceProvenance",
+      "type": "object"
+    },
+    "EvidenceSourceType": {
+      "description": "Normalized telemetry and investigation signal types.",
+      "enum": [
+        "log",
+        "metric",
+        "trace",
+        "deployment",
+        "service_health",
+        "investigation_observation"
+      ],
+      "title": "EvidenceSourceType",
+      "type": "string"
+    },
+    "IncidentContext": {
+      "additionalProperties": false,
+      "description": "Core incident metadata embedded in investigation state.",
+      "properties": {
+        "incident_id": {
+          "maxLength": 128,
+          "minLength": 1,
+          "title": "Incident Id",
+          "type": "string"
+        },
+        "title": {
+          "maxLength": 256,
+          "minLength": 1,
+          "title": "Title",
+          "type": "string"
+        },
+        "description": {
+          "default": "",
+          "maxLength": 4096,
+          "title": "Description",
+          "type": "string"
+        },
+        "severity": {
+          "$ref": "#/$defs/IncidentSeverity",
+          "default": "high"
+        },
+        "affected_services": {
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 50,
+          "title": "Affected Services",
+          "type": "array"
+        },
+        "time_window": {
+          "$ref": "#/$defs/TimeWindow"
+        },
+        "metadata": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "title": "Metadata",
+          "type": "object"
+        }
+      },
+      "required": [
+        "incident_id",
+        "title",
+        "time_window"
+      ],
+      "title": "IncidentContext",
+      "type": "object"
+    },
+    "IncidentSeverity": {
+      "description": "Standard incident severity levels (with sev1-sev4 normalization).",
+      "enum": [
+        "critical",
+        "high",
+        "medium",
+        "low"
+      ],
+      "title": "IncidentSeverity",
+      "type": "string"
+    },
+    "InvestigationStatus": {
+      "description": "Lifecycle states of an AI incident investigation (SPEC-002 FR-090).",
+      "enum": [
+        "pending",
+        "queued",
+        "running",
+        "waiting_for_review",
+        "paused",
+        "completed",
+        "inconclusive",
+        "failed",
+        "cancelled"
+      ],
+      "title": "InvestigationStatus",
+      "type": "string"
+    },
+    "ProviderType": {
+      "description": "Supported Grafana LGTM observability providers.",
+      "enum": [
+        "loki",
+        "prometheus",
+        "tempo"
+      ],
+      "title": "ProviderType",
+      "type": "string"
+    },
+    "TimeWindow": {
+      "additionalProperties": false,
+      "description": "UTC-normalized incident investigation time window.",
+      "properties": {
+        "start_time": {
+          "description": "UTC start of incident window",
+          "format": "date-time",
+          "title": "Start Time",
+          "type": "string"
+        },
+        "end_time": {
+          "description": "UTC end of incident window",
+          "format": "date-time",
+          "title": "End Time",
+          "type": "string"
+        }
+      },
+      "required": [
+        "start_time",
+        "end_time"
+      ],
+      "title": "TimeWindow",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "description": "Reproducible synthetic incident scenario with ground-truth expectations.",
+  "properties": {
+    "scenario_id": {
+      "maxLength": 128,
+      "minLength": 1,
+      "title": "Scenario Id",
+      "type": "string"
+    },
+    "name": {
+      "maxLength": 256,
+      "minLength": 1,
+      "title": "Name",
+      "type": "string"
+    },
+    "incident": {
+      "$ref": "#/$defs/IncidentContext"
+    },
+    "telemetry_items": {
+      "items": {
+        "$ref": "#/$defs/EvidenceItem"
+      },
+      "title": "Telemetry Items",
+      "type": "array"
+    },
+    "expected_status": {
+      "$ref": "#/$defs/InvestigationStatus",
+      "default": "completed"
+    },
+    "expected_evidence_ids": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Expected Evidence Ids",
+      "type": "array"
+    },
+    "expected_root_cause_keywords": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Expected Root Cause Keywords",
+      "type": "array"
+    },
+    "expect_inconclusive": {
+      "default": false,
+      "title": "Expect Inconclusive",
+      "type": "boolean"
+    }
+  },
+  "required": [
+    "scenario_id",
+    "name",
+    "incident"
+  ],
+  "title": "SyntheticScenario",
+  "type": "object"
+}

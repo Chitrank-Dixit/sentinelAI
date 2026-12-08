@@ -1,0 +1,22 @@
+{
+  "evidence_id": "ev-loki-001",
+  "schema_version": "1.0",
+  "source_type": "log",
+  "service": "checkout-api",
+  "timestamp": "2026-04-01T10:15:30Z",
+  "timestamp_available": true,
+  "summary": "DB connection pool acquisition timed out in checkout-api (50/50 active).",
+  "snippet": "ERROR db_pool: connection acquisition timed out after 5000ms (active=50/50)",
+  "redacted": true,
+  "attributes": {
+    "level": "error",
+    "pod": "checkout-api-7d9f8c6b5-x4k2m",
+    "namespace": "production"
+  },
+  "provenance": {
+    "provider": "loki",
+    "query": "{service_name=\"checkout-api\"} |= \"ERROR\"",
+    "retrieved_at": "2026-04-01T10:16:05Z",
+    "raw_ref": "loki://production/checkout-api/2026-04-01T10:15:30Z"
+  }
+}

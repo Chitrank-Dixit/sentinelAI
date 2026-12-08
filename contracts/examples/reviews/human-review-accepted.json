@@ -1,0 +1,9 @@
+{
+  "reviewer": "alice.sre@example.com",
+  "decision": "accepted",
+  "report_version": 1,
+  "idempotency_key": "rev-inv-2026-001-v1-accepted",
+  "comment": "Confirmed pool exhaustion metrics in Grafana; rolling back v2.14.0.",
+  "additional_questions": [],
+  "submitted_at": "2026-04-01T10:25:00Z"
+}

@@ -1,0 +1,221 @@
+openapi: 3.1.0
+info:
+  title: SentinelAI Python-to-Go Internal API
+  version: 0.2.0
+security:
+- InternalTokenAuth: []
+paths:
+  /internal/v1/incidents/{incident_id}/context:
+    get:
+      summary: Retrieve validated incident context
+      parameters:
+      - name: incident_id
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: Incident context
+  /internal/v1/services/{service_id}/context:
+    get:
+      summary: Retrieve service metadata and telemetry identifiers
+      parameters:
+      - name: service_id
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: Service context
+  /internal/v1/investigations/{investigation_id}/events:
+    post:
+      summary: Submit persisted progress event notification
+      parameters:
+      - name: investigation_id
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        '202':
+          description: Event accepted
+  /internal/v1/investigations/{investigation_id}/status:
+    post:
+      summary: Report AI execution lifecycle update
+      parameters:
+      - name: investigation_id
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: Status updated
+components:
+  securitySchemes:
+    InternalTokenAuth:
+      type: apiKey
+      in: header
+      name: X-Internal-Token
+  schemas:
+    ApiErrorResponse:
+      $defs:
+        ApiErrorBody:
+          additionalProperties: false
+          description: "Standardized error payload (SPEC-008 \xA76.1\u20136.2)."
+          properties:
+            code:
+              maxLength: 128
+              minLength: 1
+              title: Code
+              type: string
+            message:
+              maxLength: 2048
+              minLength: 1
+              title: Message
+              type: string
+            details:
+              items:
+                $ref: '#/$defs/ApiErrorDetail'
+              title: Details
+              type: array
+            retryable:
+              default: false
+              title: Retryable
+              type: boolean
+          required:
+          - code
+          - message
+          title: ApiErrorBody
+          type: object
+        ApiErrorDetail:
+          additionalProperties: false
+          description: "Field-level or operation-level error detail (SPEC-008 \xA7\
+            6.1)."
+          properties:
+            field:
+              anyOf:
+              - maxLength: 256
+                type: string
+              - type: 'null'
+              default: null
+              title: Field
+            code:
+              maxLength: 128
+              minLength: 1
+              title: Code
+              type: string
+            message:
+              maxLength: 1024
+              minLength: 1
+              title: Message
+              type: string
+          required:
+          - code
+          - message
+          title: ApiErrorDetail
+          type: object
+        ApiMeta:
+          additionalProperties: false
+          description: Request-level correlation metadata included in all SPEC-008
+            responses.
+          properties:
+            request_id:
+              maxLength: 128
+              minLength: 1
+              title: Request Id
+              type: string
+            correlation_id:
+              maxLength: 128
+              minLength: 1
+              title: Correlation Id
+              type: string
+          required:
+          - request_id
+          - correlation_id
+          title: ApiMeta
+          type: object
+      additionalProperties: false
+      description: Top-level error envelope returned for all SPEC-008 4xx/5xx errors.
+      properties:
+        error:
+          $ref: '#/$defs/ApiErrorBody'
+        meta:
+          $ref: '#/$defs/ApiMeta'
+      required:
+      - error
+      - meta
+      title: ApiErrorResponse
+      type: object
+    SSEEventEnvelope:
+      $defs:
+        InvestigationEventType:
+          description: "Canonical investigation progress event types (SPEC-002 \xA7\
+            11.2)."
+          enum:
+          - investigation_created
+          - investigation_queued
+          - investigation_started
+          - plan_created
+          - investigator_started
+          - investigator_completed
+          - evidence_collected
+          - hypothesis_generated
+          - hypothesis_evaluated
+          - additional_evidence_required
+          - report_generated
+          - review_requested
+          - investigation_resumed
+          - investigation_cancelled
+          - investigation_failed
+          - investigation_completed
+          - resync_required
+          title: InvestigationEventType
+          type: string
+      additionalProperties: false
+      description: "Canonical versioned SSE event envelope (SPEC-008 \xA711.4, \xA7\
+        18.2)."
+      properties:
+        event_id:
+          maxLength: 128
+          minLength: 1
+          title: Event Id
+          type: string
+        event_version:
+          const: '1.0'
+          default: '1.0'
+          title: Event Version
+          type: string
+        investigation_id:
+          maxLength: 128
+          minLength: 1
+          title: Investigation Id
+          type: string
+        correlation_id:
+          maxLength: 128
+          minLength: 1
+          title: Correlation Id
+          type: string
+        sequence_id:
+          minimum: 0
+          title: Sequence Id
+          type: integer
+        timestamp:
+          format: date-time
+          title: Timestamp
+          type: string
+        type:
+          $ref: '#/$defs/InvestigationEventType'
+        data:
+          additionalProperties: true
+          title: Data
+          type: object
+      required:
+      - investigation_id
+      - correlation_id
+      - sequence_id
+      - type
+      title: SSEEventEnvelope
+      type: object

@@ -1,0 +1,15 @@
+{
+  "hypothesis_id": "hyp-db-pool-001",
+  "schema_version": "1.0",
+  "statement": "Database connection pool exhaustion in checkout-api caused 504 gateway timeouts after v2.14.0 deployment.",
+  "rationale": "Loki error logs show connection pool saturation (active=50/50) coinciding with Prometheus p99 latency spikes immediately following deployment.",
+  "claim_type": "hypothesis",
+  "confidence": 0.88,
+  "confidence_rationale": "Strong temporal correlation between v2.14.0 rollout and pool saturation errors across logs and metrics.",
+  "supporting_evidence_ids": [
+    "ev-loki-001",
+    "ev-prom-002"
+  ],
+  "contradicting_evidence_ids": [],
+  "missing_evidence": []
+}

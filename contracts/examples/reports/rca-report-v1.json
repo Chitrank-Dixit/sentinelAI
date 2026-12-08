@@ -1,0 +1,56 @@
+{
+  "report_id": "rca-inv-2026-001-v1",
+  "schema_version": "1.0",
+  "version": 1,
+  "superseded": false,
+  "incident_id": "inc-2026-001",
+  "investigation_id": "inv-2026-001",
+  "summary": "Checkout API experienced 504 timeouts due to PostgreSQL connection pool exhaustion triggered by unclosed read transactions in v2.14.0.",
+  "affected_services": [
+    "checkout-api",
+    "orders-db"
+  ],
+  "incident_timeline": [
+    {
+      "timestamp": "2026-04-01T10:12:00Z",
+      "description": "checkout-api v2.14.0 rolled out to production",
+      "evidence_ids": [
+        "ev-loki-001"
+      ]
+    }
+  ],
+  "observed_facts": [
+    "checkout-api logged DB connection pool acquisition timeouts (50/50 active) at 10:15:30Z."
+  ],
+  "ranked_hypotheses": [
+    {
+      "hypothesis_id": "hyp-db-pool-001",
+      "schema_version": "1.0",
+      "statement": "Database connection pool exhaustion in checkout-api caused 504 gateway timeouts after v2.14.0 deployment.",
+      "rationale": "Loki error logs show connection pool saturation (active=50/50) coinciding with Prometheus p99 latency spikes immediately following deployment.",
+      "claim_type": "hypothesis",
+      "confidence": 0.88,
+      "confidence_rationale": "Strong temporal correlation between v2.14.0 rollout and pool saturation errors across logs and metrics.",
+      "supporting_evidence_ids": [
+        "ev-loki-001",
+        "ev-prom-002"
+      ],
+      "contradicting_evidence_ids": [],
+      "missing_evidence": []
+    }
+  ],
+  "supporting_evidence_ids": [
+    "ev-loki-001",
+    "ev-prom-002"
+  ],
+  "contradicting_evidence_ids": [],
+  "confidence_assessment": "High confidence (0.88) based on corroborating Loki logs and Prometheus metrics.",
+  "uncertainty_notes": [],
+  "recommended_next_steps": [
+    "Roll back checkout-api to v2.13.9 or close transactions in a finally block",
+    "Configure connection acquire timeout alerts at 80% pool utilization"
+  ],
+  "review_status": "pending_review",
+  "inconclusive": false,
+  "generated_at": "2026-04-01T10:20:00Z"
+}

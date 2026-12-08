@@ -1,0 +1,96 @@
+openapi: 3.1.0
+info:
+  title: SentinelAI Public REST & SSE API
+  version: 0.2.0
+paths: {}
+components:
+  schemas:
+    ApiErrorResponse:
+      $defs:
+        ApiErrorBody:
+          additionalProperties: false
+          description: "Standardized error payload (SPEC-008 \xA76.1\u20136.2)."
+          properties:
+            code:
+              maxLength: 128
+              minLength: 1
+              title: Code
+              type: string
+            message:
+              maxLength: 2048
+              minLength: 1
+              title: Message
+              type: string
+            details:
+              items:
+                $ref: '#/$defs/ApiErrorDetail'
+              title: Details
+              type: array
+            retryable:
+              default: false
+              title: Retryable
+              type: boolean
+          required:
+          - code
+          - message
+          title: ApiErrorBody
+          type: object
+        ApiErrorDetail:
+          additionalProperties: false
+          description: "Field-level or operation-level error detail (SPEC-008 \xA7\
+            6.1)."
+          properties:
+            field:
+              anyOf:
+              - maxLength: 256
+                type: string
+              - type: 'null'
+              default: null
+              title: Field
+            code:
+              maxLength: 128
+              minLength: 1
+              title: Code
+              type: string
+            message:
+              maxLength: 1024
+              minLength: 1
+              title: Message
+              type: string
+          required:
+          - code
+          - message
+          title: ApiErrorDetail
+          type: object
+        ApiMeta:
+          additionalProperties: false
+          description: Request-level correlation metadata included in all SPEC-008
+            responses.
+          properties:
+            request_id:
+              maxLength: 128
+              minLength: 1
+              title: Request Id
+              type: string
+            correlation_id:
+              maxLength: 128
+              minLength: 1
+              title: Correlation Id
+              type: string
+          required:
+          - request_id
+          - correlation_id
+          title: ApiMeta
+          type: object
+      additionalProperties: false
+      description: Top-level error envelope returned for all SPEC-008 4xx/5xx errors.
+      properties:
+        error:
+          $ref: '#/$defs/ApiErrorBody'
+        meta:
+          $ref: '#/$defs/ApiMeta'
+      required:
+      - error
+      - meta
+      title: ApiErrorResponse
+      type: object

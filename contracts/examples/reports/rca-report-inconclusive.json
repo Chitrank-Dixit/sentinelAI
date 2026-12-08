@@ -1,0 +1,50 @@
+{
+  "report_id": "rca-inv-2026-002-v1",
+  "schema_version": "1.0",
+  "version": 1,
+  "superseded": false,
+  "incident_id": "inc-2026-002",
+  "investigation_id": "inv-2026-002",
+  "summary": "Elevated error rates observed in payment-gateway, but Tempo traces and Prometheus metrics were unavailable during the incident window.",
+  "affected_services": [
+    "payment-gateway"
+  ],
+  "incident_timeline": [],
+  "observed_facts": [
+    "Loki logs show HTTP 502 responses from payment-gateway."
+  ],
+  "ranked_hypotheses": [
+    {
+      "hypothesis_id": "hyp-gateway-001",
+      "schema_version": "1.0",
+      "statement": "Downstream PSP latency or internal payment-gateway failure caused elevated 502 errors.",
+      "rationale": "Only partial Loki error logs are available; metrics and traces could not be retrieved.",
+      "claim_type": "hypothesis",
+      "confidence": 0.3,
+      "confidence_rationale": "Insufficient telemetry to isolate internal vs. downstream failure.",
+      "supporting_evidence_ids": [
+        "ev-loki-010"
+      ],
+      "contradicting_evidence_ids": [],
+      "missing_evidence": [
+        "Tempo distributed traces for payment-gateway",
+        "Prometheus upstream latency histograms"
+      ]
+    }
+  ],
+  "supporting_evidence_ids": [
+    "ev-loki-010"
+  ],
+  "contradicting_evidence_ids": [],
+  "confidence_assessment": "Low confidence (0.30) due to missing Tempo traces and Prometheus metrics.",
+  "uncertainty_notes": [
+    "Telemetry gaps prevent confirming whether errors originated in payment-gateway or downstream PSP."
+  ],
+  "recommended_next_steps": [
+    "Restore Tempo trace ingestion and Prometheus scrape targets for payment-gateway",
+    "Re-run investigation once telemetry coverage is restored"
+  ],
+  "review_status": "pending_review",
+  "inconclusive": true,
+  "generated_at": "2026-04-01T11:05:00Z"
+}

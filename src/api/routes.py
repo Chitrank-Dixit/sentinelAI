@@ -602,7 +602,7 @@ async def stream_investigation_events(
                     }:
                         break
                 except TimeoutError:
-                    yield ": keepalive\n\n"
+                    yield ": heartbeat\n\n"
         finally:
             runner.unsubscribe(investigation_id, queue)
 

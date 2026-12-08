@@ -42,6 +42,7 @@ class EvidenceItem(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid", str_strip_whitespace=True)
 
     evidence_id: str = Field(..., min_length=1, max_length=128)
+    schema_version: str = Field(default="1.0", min_length=1, max_length=32)
     investigation_id: str | None = Field(default=None, max_length=128)
     source_type: EvidenceSourceType
     service: str = Field(..., min_length=1, max_length=128)
@@ -53,6 +54,7 @@ class EvidenceItem(BaseModel):
     )
     summary: str = Field(..., min_length=1, max_length=512)
     snippet: str = Field(..., max_length=2000, description="Bounded, untrusted telemetry excerpt")
+    redacted: bool = Field(default=False)
     attributes: dict[str, str] = Field(default_factory=dict)
     provenance: EvidenceProvenance
     collected_at: datetime | None = Field(default=None)
@@ -64,6 +66,16 @@ class EvidenceItem(BaseModel):
         if isinstance(v, str):
             cleaned = v.replace("\x00", "")
             return cleaned[:2000]
+        return v
+
+    @field_validator("attributes")
+    @classmethod
+    def validate_attributes_bounds(cls, v: dict[str, str]) -> dict[str, str]:
+        if len(v) > 50:
+            raise ValueError("attributes cannot exceed 50 entries")
+        for key, val in v.items():
+            if len(key) > 128 or len(val) > 1024:
+                raise ValueError("attribute key/value exceeds maximum length")
         return v
 
     @model_validator(mode="after")

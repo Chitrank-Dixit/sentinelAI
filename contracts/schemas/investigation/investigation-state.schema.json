@@ -1,0 +1,1103 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://sentinelai.local/schemas/v1/investigation/investigation-state.schema.json",
+  "$defs": {
+    "ClaimType": {
+      "description": "Epistemic classification of statements in hypotheses and RCA reports.",
+      "enum": [
+        "observed_fact",
+        "inference",
+        "hypothesis",
+        "recommendation"
+      ],
+      "title": "ClaimType",
+      "type": "string"
+    },
+    "EvidenceItem": {
+      "additionalProperties": false,
+      "description": "Normalized, size-bounded observability evidence item.",
+      "properties": {
+        "evidence_id": {
+          "maxLength": 128,
+          "minLength": 1,
+          "title": "Evidence Id",
+          "type": "string"
+        },
+        "schema_version": {
+          "default": "1.0",
+          "maxLength": 32,
+          "minLength": 1,
+          "title": "Schema Version",
+          "type": "string"
+        },
+        "investigation_id": {
+          "anyOf": [
+            {
+              "maxLength": 128,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Investigation Id"
+        },
+        "source_type": {
+          "$ref": "#/$defs/EvidenceSourceType"
+        },
+        "service": {
+          "maxLength": 128,
+          "minLength": 1,
+          "title": "Service",
+          "type": "string"
+        },
+        "timestamp": {
+          "anyOf": [
+            {
+              "format": "date-time",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Timestamp"
+        },
+        "timestamp_available": {
+          "default": true,
+          "title": "Timestamp Available",
+          "type": "boolean"
+        },
+        "is_observed": {
+          "default": true,
+          "description": "True for directly observed telemetry; False for AI investigation observations",
+          "title": "Is Observed",
+          "type": "boolean"
+        },
+        "summary": {
+          "maxLength": 512,
+          "minLength": 1,
+          "title": "Summary",
+          "type": "string"
+        },
+        "snippet": {
+          "description": "Bounded, untrusted telemetry excerpt",
+          "maxLength": 2000,
+          "title": "Snippet",
+          "type": "string"
+        },
+        "redacted": {
+          "default": false,
+          "title": "Redacted",
+          "type": "boolean"
+        },
+        "attributes": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "title": "Attributes",
+          "type": "object"
+        },
+        "provenance": {
+          "$ref": "#/$defs/EvidenceProvenance"
+        },
+        "collected_at": {
+          "anyOf": [
+            {
+              "format": "date-time",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Collected At"
+        },
+        "limitations": {
+          "anyOf": [
+            {
+              "maxLength": 512,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Limitations"
+        }
+      },
+      "required": [
+        "evidence_id",
+        "source_type",
+        "service",
+        "summary",
+        "snippet",
+        "provenance"
+      ],
+      "title": "EvidenceItem",
+      "type": "object"
+    },
+    "EvidenceProvenance": {
+      "additionalProperties": false,
+      "description": "Source provenance metadata for a retrieved evidence item.",
+      "properties": {
+        "provider": {
+          "$ref": "#/$defs/ProviderType"
+        },
+        "query": {
+          "maxLength": 1024,
+          "minLength": 1,
+          "title": "Query",
+          "type": "string"
+        },
+        "retrieved_at": {
+          "format": "date-time",
+          "title": "Retrieved At",
+          "type": "string"
+        },
+        "raw_ref": {
+          "anyOf": [
+            {
+              "maxLength": 512,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Raw Ref"
+        }
+      },
+      "required": [
+        "provider",
+        "query"
+      ],
+      "title": "EvidenceProvenance",
+      "type": "object"
+    },
+    "EvidenceSourceType": {
+      "description": "Normalized telemetry and investigation signal types.",
+      "enum": [
+        "log",
+        "metric",
+        "trace",
+        "deployment",
+        "service_health",
+        "investigation_observation"
+      ],
+      "title": "EvidenceSourceType",
+      "type": "string"
+    },
+    "HumanReviewFeedback": {
+      "additionalProperties": false,
+      "description": "Human oversight review record bound to a specific report version (FR-177).",
+      "properties": {
+        "reviewer": {
+          "maxLength": 128,
+          "minLength": 1,
+          "title": "Reviewer",
+          "type": "string"
+        },
+        "decision": {
+          "$ref": "#/$defs/ReviewDecision"
+        },
+        "report_version": {
+          "default": 1,
+          "minimum": 1,
+          "title": "Report Version",
+          "type": "integer"
+        },
+        "idempotency_key": {
+          "anyOf": [
+            {
+              "maxLength": 128,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Idempotency Key"
+        },
+        "comment": {
+          "default": "",
+          "maxLength": 4096,
+          "title": "Comment",
+          "type": "string"
+        },
+        "additional_questions": {
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 20,
+          "title": "Additional Questions",
+          "type": "array"
+        },
+        "submitted_at": {
+          "format": "date-time",
+          "title": "Submitted At",
+          "type": "string"
+        }
+      },
+      "required": [
+        "reviewer",
+        "decision"
+      ],
+      "title": "HumanReviewFeedback",
+      "type": "object"
+    },
+    "Hypothesis": {
+      "additionalProperties": false,
+      "description": "Root-cause hypothesis backed by explicit evidence or declared uncertainty.",
+      "properties": {
+        "hypothesis_id": {
+          "maxLength": 128,
+          "minLength": 1,
+          "title": "Hypothesis Id",
+          "type": "string"
+        },
+        "schema_version": {
+          "default": "1.0",
+          "maxLength": 32,
+          "minLength": 1,
+          "title": "Schema Version",
+          "type": "string"
+        },
+        "statement": {
+          "maxLength": 1024,
+          "minLength": 1,
+          "title": "Statement",
+          "type": "string"
+        },
+        "rationale": {
+          "maxLength": 2048,
+          "minLength": 1,
+          "title": "Rationale",
+          "type": "string"
+        },
+        "claim_type": {
+          "$ref": "#/$defs/ClaimType",
+          "default": "hypothesis"
+        },
+        "confidence": {
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "title": "Confidence",
+          "type": "number"
+        },
+        "confidence_rationale": {
+          "maxLength": 1024,
+          "minLength": 1,
+          "title": "Confidence Rationale",
+          "type": "string"
+        },
+        "supporting_evidence_ids": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Supporting Evidence Ids",
+          "type": "array"
+        },
+        "contradicting_evidence_ids": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Contradicting Evidence Ids",
+          "type": "array"
+        },
+        "missing_evidence": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Missing Evidence",
+          "type": "array"
+        }
+      },
+      "required": [
+        "hypothesis_id",
+        "statement",
+        "rationale",
+        "confidence",
+        "confidence_rationale"
+      ],
+      "title": "Hypothesis",
+      "type": "object"
+    },
+    "IncidentContext": {
+      "additionalProperties": false,
+      "description": "Core incident metadata embedded in investigation state.",
+      "properties": {
+        "incident_id": {
+          "maxLength": 128,
+          "minLength": 1,
+          "title": "Incident Id",
+          "type": "string"
+        },
+        "title": {
+          "maxLength": 256,
+          "minLength": 1,
+          "title": "Title",
+          "type": "string"
+        },
+        "description": {
+          "default": "",
+          "maxLength": 4096,
+          "title": "Description",
+          "type": "string"
+        },
+        "severity": {
+          "$ref": "#/$defs/IncidentSeverity",
+          "default": "high"
+        },
+        "affected_services": {
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 50,
+          "title": "Affected Services",
+          "type": "array"
+        },
+        "time_window": {
+          "$ref": "#/$defs/TimeWindow"
+        },
+        "metadata": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "title": "Metadata",
+          "type": "object"
+        }
+      },
+      "required": [
+        "incident_id",
+        "title",
+        "time_window"
+      ],
+      "title": "IncidentContext",
+      "type": "object"
+    },
+    "IncidentSeverity": {
+      "description": "Standard incident severity levels (with sev1-sev4 normalization).",
+      "enum": [
+        "critical",
+        "high",
+        "medium",
+        "low"
+      ],
+      "title": "IncidentSeverity",
+      "type": "string"
+    },
+    "InvestigationPlan": {
+      "additionalProperties": false,
+      "description": "Structured plan created before gathering observability evidence.",
+      "properties": {
+        "incident_category": {
+          "maxLength": 128,
+          "minLength": 1,
+          "title": "Incident Category",
+          "type": "string"
+        },
+        "objectives": {
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 20,
+          "minItems": 1,
+          "title": "Objectives",
+          "type": "array"
+        },
+        "target_providers": {
+          "items": {
+            "$ref": "#/$defs/ProviderType"
+          },
+          "minItems": 1,
+          "title": "Target Providers",
+          "type": "array"
+        },
+        "actions": {
+          "items": {
+            "$ref": "#/$defs/PlannedAction"
+          },
+          "title": "Actions",
+          "type": "array"
+        }
+      },
+      "required": [
+        "incident_category",
+        "objectives",
+        "target_providers"
+      ],
+      "title": "InvestigationPlan",
+      "type": "object"
+    },
+    "InvestigationStatus": {
+      "description": "Lifecycle states of an AI incident investigation (SPEC-002 FR-090).",
+      "enum": [
+        "pending",
+        "queued",
+        "running",
+        "waiting_for_review",
+        "paused",
+        "completed",
+        "inconclusive",
+        "failed",
+        "cancelled"
+      ],
+      "title": "InvestigationStatus",
+      "type": "string"
+    },
+    "IterationRecord": {
+      "additionalProperties": false,
+      "description": "Per-iteration execution summary recorded across bounded investigation loops.",
+      "properties": {
+        "iteration": {
+          "minimum": 1,
+          "title": "Iteration",
+          "type": "integer"
+        },
+        "started_at": {
+          "format": "date-time",
+          "title": "Started At",
+          "type": "string"
+        },
+        "completed_at": {
+          "anyOf": [
+            {
+              "format": "date-time",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Completed At"
+        },
+        "evidence_added": {
+          "default": 0,
+          "minimum": 0,
+          "title": "Evidence Added",
+          "type": "integer"
+        },
+        "errors_recorded": {
+          "default": 0,
+          "minimum": 0,
+          "title": "Errors Recorded",
+          "type": "integer"
+        },
+        "hypotheses_generated": {
+          "default": 0,
+          "minimum": 0,
+          "title": "Hypotheses Generated",
+          "type": "integer"
+        },
+        "needs_more_evidence": {
+          "default": false,
+          "title": "Needs More Evidence",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "iteration",
+        "started_at"
+      ],
+      "title": "IterationRecord",
+      "type": "object"
+    },
+    "ModelUsageRecord": {
+      "additionalProperties": false,
+      "description": "Token and latency telemetry for an LLM invocation (FR-146, AIQ-010).",
+      "properties": {
+        "provider": {
+          "maxLength": 64,
+          "minLength": 1,
+          "title": "Provider",
+          "type": "string"
+        },
+        "model_name": {
+          "maxLength": 128,
+          "minLength": 1,
+          "title": "Model Name",
+          "type": "string"
+        },
+        "prompt_tokens": {
+          "default": 0,
+          "minimum": 0,
+          "title": "Prompt Tokens",
+          "type": "integer"
+        },
+        "completion_tokens": {
+          "default": 0,
+          "minimum": 0,
+          "title": "Completion Tokens",
+          "type": "integer"
+        },
+        "total_tokens": {
+          "default": 0,
+          "minimum": 0,
+          "title": "Total Tokens",
+          "type": "integer"
+        },
+        "latency_ms": {
+          "default": 0.0,
+          "minimum": 0.0,
+          "title": "Latency Ms",
+          "type": "number"
+        },
+        "recorded_at": {
+          "format": "date-time",
+          "title": "Recorded At",
+          "type": "string"
+        }
+      },
+      "required": [
+        "provider",
+        "model_name"
+      ],
+      "title": "ModelUsageRecord",
+      "type": "object"
+    },
+    "PlannedAction": {
+      "additionalProperties": false,
+      "description": "Individual planned query/investigator action inside an InvestigationPlan.",
+      "properties": {
+        "provider": {
+          "$ref": "#/$defs/ProviderType"
+        },
+        "signal_type": {
+          "$ref": "#/$defs/EvidenceSourceType"
+        },
+        "target_services": {
+          "items": {
+            "type": "string"
+          },
+          "minItems": 1,
+          "title": "Target Services",
+          "type": "array"
+        },
+        "reason": {
+          "maxLength": 512,
+          "minLength": 1,
+          "title": "Reason",
+          "type": "string"
+        }
+      },
+      "required": [
+        "provider",
+        "signal_type",
+        "target_services",
+        "reason"
+      ],
+      "title": "PlannedAction",
+      "type": "object"
+    },
+    "ProviderError": {
+      "additionalProperties": false,
+      "description": "Structured provider failure record allowing partial investigation continuation.",
+      "properties": {
+        "provider": {
+          "$ref": "#/$defs/ProviderType"
+        },
+        "error_code": {
+          "maxLength": 64,
+          "minLength": 1,
+          "title": "Error Code",
+          "type": "string"
+        },
+        "message": {
+          "maxLength": 1024,
+          "minLength": 1,
+          "title": "Message",
+          "type": "string"
+        },
+        "retryable": {
+          "default": false,
+          "title": "Retryable",
+          "type": "boolean"
+        },
+        "occurred_at": {
+          "format": "date-time",
+          "title": "Occurred At",
+          "type": "string"
+        }
+      },
+      "required": [
+        "provider",
+        "error_code",
+        "message"
+      ],
+      "title": "ProviderError",
+      "type": "object"
+    },
+    "ProviderType": {
+      "description": "Supported Grafana LGTM observability providers.",
+      "enum": [
+        "loki",
+        "prometheus",
+        "tempo"
+      ],
+      "title": "ProviderType",
+      "type": "string"
+    },
+    "RCAReport": {
+      "additionalProperties": false,
+      "description": "12-section versioned Root Cause Analysis report (SPEC-002 FR-150\u2013FR-163).",
+      "properties": {
+        "report_id": {
+          "default": "rep-1",
+          "maxLength": 128,
+          "minLength": 1,
+          "title": "Report Id",
+          "type": "string"
+        },
+        "schema_version": {
+          "default": "1.0",
+          "maxLength": 32,
+          "minLength": 1,
+          "title": "Schema Version",
+          "type": "string"
+        },
+        "version": {
+          "default": 1,
+          "minimum": 1,
+          "title": "Version",
+          "type": "integer"
+        },
+        "superseded": {
+          "default": false,
+          "title": "Superseded",
+          "type": "boolean"
+        },
+        "incident_id": {
+          "default": "",
+          "maxLength": 128,
+          "title": "Incident Id",
+          "type": "string"
+        },
+        "investigation_id": {
+          "default": "",
+          "maxLength": 128,
+          "title": "Investigation Id",
+          "type": "string"
+        },
+        "summary": {
+          "maxLength": 4096,
+          "minLength": 1,
+          "title": "Summary",
+          "type": "string"
+        },
+        "affected_services": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Affected Services",
+          "type": "array"
+        },
+        "incident_timeline": {
+          "items": {
+            "$ref": "#/$defs/TimelineEvent"
+          },
+          "title": "Incident Timeline",
+          "type": "array"
+        },
+        "observed_facts": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Observed Facts",
+          "type": "array"
+        },
+        "ranked_hypotheses": {
+          "items": {
+            "$ref": "#/$defs/Hypothesis"
+          },
+          "title": "Ranked Hypotheses",
+          "type": "array"
+        },
+        "supporting_evidence_ids": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Supporting Evidence Ids",
+          "type": "array"
+        },
+        "contradicting_evidence_ids": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Contradicting Evidence Ids",
+          "type": "array"
+        },
+        "confidence_assessment": {
+          "default": "",
+          "maxLength": 2048,
+          "title": "Confidence Assessment",
+          "type": "string"
+        },
+        "uncertainty_notes": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Uncertainty Notes",
+          "type": "array"
+        },
+        "recommended_next_steps": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Recommended Next Steps",
+          "type": "array"
+        },
+        "review_status": {
+          "default": "pending_review",
+          "title": "Review Status",
+          "type": "string"
+        },
+        "inconclusive": {
+          "default": false,
+          "title": "Inconclusive",
+          "type": "boolean"
+        },
+        "generated_at": {
+          "format": "date-time",
+          "title": "Generated At",
+          "type": "string"
+        }
+      },
+      "required": [
+        "summary"
+      ],
+      "title": "RCAReport",
+      "type": "object"
+    },
+    "ReviewDecision": {
+      "description": "Possible human reviewer decisions on an investigation report.",
+      "enum": [
+        "accepted",
+        "rejected",
+        "needs_more_investigation"
+      ],
+      "title": "ReviewDecision",
+      "type": "string"
+    },
+    "TimeWindow": {
+      "additionalProperties": false,
+      "description": "UTC-normalized incident investigation time window.",
+      "properties": {
+        "start_time": {
+          "description": "UTC start of incident window",
+          "format": "date-time",
+          "title": "Start Time",
+          "type": "string"
+        },
+        "end_time": {
+          "description": "UTC end of incident window",
+          "format": "date-time",
+          "title": "End Time",
+          "type": "string"
+        }
+      },
+      "required": [
+        "start_time",
+        "end_time"
+      ],
+      "title": "TimeWindow",
+      "type": "object"
+    },
+    "TimelineEvent": {
+      "additionalProperties": false,
+      "description": "Correlated incident timeline entry backed by evidence references.",
+      "properties": {
+        "timestamp": {
+          "anyOf": [
+            {
+              "format": "date-time",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Timestamp"
+        },
+        "description": {
+          "maxLength": 1024,
+          "minLength": 1,
+          "title": "Description",
+          "type": "string"
+        },
+        "evidence_ids": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Evidence Ids",
+          "type": "array"
+        }
+      },
+      "required": [
+        "description"
+      ],
+      "title": "TimelineEvent",
+      "type": "object"
+    },
+    "ToolExecutionRecord": {
+      "additionalProperties": false,
+      "description": "Audit record of a single provider or tool invocation.",
+      "properties": {
+        "tool_name": {
+          "maxLength": 128,
+          "minLength": 1,
+          "title": "Tool Name",
+          "type": "string"
+        },
+        "provider": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ProviderType"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "started_at": {
+          "format": "date-time",
+          "title": "Started At",
+          "type": "string"
+        },
+        "duration_ms": {
+          "minimum": 0.0,
+          "title": "Duration Ms",
+          "type": "number"
+        },
+        "success": {
+          "title": "Success",
+          "type": "boolean"
+        },
+        "items_returned": {
+          "default": 0,
+          "minimum": 0,
+          "title": "Items Returned",
+          "type": "integer"
+        },
+        "error_message": {
+          "anyOf": [
+            {
+              "maxLength": 1024,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Error Message"
+        }
+      },
+      "required": [
+        "tool_name",
+        "started_at",
+        "duration_ms",
+        "success"
+      ],
+      "title": "ToolExecutionRecord",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "description": "Persistent state of an investigation across LangGraph steps and restarts.",
+  "properties": {
+    "investigation_id": {
+      "maxLength": 128,
+      "minLength": 1,
+      "title": "Investigation Id",
+      "type": "string"
+    },
+    "incident": {
+      "$ref": "#/$defs/IncidentContext"
+    },
+    "status": {
+      "$ref": "#/$defs/InvestigationStatus",
+      "default": "pending"
+    },
+    "current_step": {
+      "default": "initialized",
+      "title": "Current Step",
+      "type": "string"
+    },
+    "iteration": {
+      "default": 0,
+      "minimum": 0,
+      "title": "Iteration",
+      "type": "integer"
+    },
+    "tool_calls_used": {
+      "default": 0,
+      "minimum": 0,
+      "title": "Tool Calls Used",
+      "type": "integer"
+    },
+    "plan": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/InvestigationPlan"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "evidence": {
+      "items": {
+        "$ref": "#/$defs/EvidenceItem"
+      },
+      "title": "Evidence",
+      "type": "array"
+    },
+    "hypotheses": {
+      "items": {
+        "$ref": "#/$defs/Hypothesis"
+      },
+      "title": "Hypotheses",
+      "type": "array"
+    },
+    "provider_errors": {
+      "items": {
+        "$ref": "#/$defs/ProviderError"
+      },
+      "title": "Provider Errors",
+      "type": "array"
+    },
+    "tool_executions": {
+      "items": {
+        "$ref": "#/$defs/ToolExecutionRecord"
+      },
+      "title": "Tool Executions",
+      "type": "array"
+    },
+    "iteration_history": {
+      "items": {
+        "$ref": "#/$defs/IterationRecord"
+      },
+      "title": "Iteration History",
+      "type": "array"
+    },
+    "model_usage": {
+      "items": {
+        "$ref": "#/$defs/ModelUsageRecord"
+      },
+      "title": "Model Usage",
+      "type": "array"
+    },
+    "report": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/RCAReport"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "report_versions": {
+      "items": {
+        "$ref": "#/$defs/RCAReport"
+      },
+      "title": "Report Versions",
+      "type": "array"
+    },
+    "reviews": {
+      "items": {
+        "$ref": "#/$defs/HumanReviewFeedback"
+      },
+      "title": "Reviews",
+      "type": "array"
+    },
+    "review_cycles_used": {
+      "default": 0,
+      "minimum": 0,
+      "title": "Review Cycles Used",
+      "type": "integer"
+    },
+    "failure_reason": {
+      "anyOf": [
+        {
+          "maxLength": 2048,
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Failure Reason"
+    },
+    "checkpoint_thread_id": {
+      "anyOf": [
+        {
+          "maxLength": 128,
+          "minLength": 1,
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Checkpoint Thread Id"
+    },
+    "started_at": {
+      "anyOf": [
+        {
+          "format": "date-time",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Started At"
+    },
+    "completed_at": {
+      "anyOf": [
+        {
+          "format": "date-time",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Completed At"
+    },
+    "created_at": {
+      "format": "date-time",
+      "title": "Created At",
+      "type": "string"
+    },
+    "updated_at": {
+      "format": "date-time",
+      "title": "Updated At",
+      "type": "string"
+    }
+  },
+  "required": [
+    "investigation_id",
+    "incident"
+  ],
+  "title": "InvestigationState",
+  "type": "object"
+}

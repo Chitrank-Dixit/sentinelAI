@@ -1,0 +1,84 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://sentinelai.local/schemas/v1/events/investigation-event.schema.json",
+  "$defs": {
+    "InvestigationEventType": {
+      "description": "Canonical investigation progress event types (SPEC-002 \u00a711.2).",
+      "enum": [
+        "investigation_created",
+        "investigation_queued",
+        "investigation_started",
+        "plan_created",
+        "investigator_started",
+        "investigator_completed",
+        "evidence_collected",
+        "hypothesis_generated",
+        "hypothesis_evaluated",
+        "additional_evidence_required",
+        "report_generated",
+        "review_requested",
+        "investigation_resumed",
+        "investigation_cancelled",
+        "investigation_failed",
+        "investigation_completed",
+        "resync_required"
+      ],
+      "title": "InvestigationEventType",
+      "type": "string"
+    }
+  },
+  "additionalProperties": false,
+  "description": "Canonical versioned SSE event envelope (SPEC-008 \u00a711.4, \u00a718.2).",
+  "properties": {
+    "event_id": {
+      "maxLength": 128,
+      "minLength": 1,
+      "title": "Event Id",
+      "type": "string"
+    },
+    "event_version": {
+      "const": "1.0",
+      "default": "1.0",
+      "title": "Event Version",
+      "type": "string"
+    },
+    "investigation_id": {
+      "maxLength": 128,
+      "minLength": 1,
+      "title": "Investigation Id",
+      "type": "string"
+    },
+    "correlation_id": {
+      "maxLength": 128,
+      "minLength": 1,
+      "title": "Correlation Id",
+      "type": "string"
+    },
+    "sequence_id": {
+      "minimum": 0,
+      "title": "Sequence Id",
+      "type": "integer"
+    },
+    "timestamp": {
+      "format": "date-time",
+      "title": "Timestamp",
+      "type": "string"
+    },
+    "type": {
+      "$ref": "#/$defs/InvestigationEventType"
+    },
+    "data": {
+      "additionalProperties": true,
+      "title": "Data",
+      "type": "object"
+    }
+  },
+  "required": [
+    "investigation_id",
+    "correlation_id",
+    "sequence_id",
+    "type"
+  ],
+  "title": "SSEEventEnvelope",
+  "type": "object"
+}

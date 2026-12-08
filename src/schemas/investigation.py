@@ -83,6 +83,7 @@ class InvestigationEventType(StrEnum):
     INVESTIGATION_CANCELLED = "investigation_cancelled"
     INVESTIGATION_FAILED = "investigation_failed"
     INVESTIGATION_COMPLETED = "investigation_completed"
+    RESYNC_REQUIRED = "resync_required"
 
 
 class ClaimType(StrEnum):
@@ -114,6 +115,7 @@ class Hypothesis(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid", str_strip_whitespace=True)
 
     hypothesis_id: str = Field(..., min_length=1, max_length=128)
+    schema_version: str = Field(default="1.0", min_length=1, max_length=32)
     statement: str = Field(..., min_length=1, max_length=1024)
     rationale: str = Field(..., min_length=1, max_length=2048)
     claim_type: ClaimType = Field(default=ClaimType.HYPOTHESIS)
@@ -198,7 +200,9 @@ class RCAReport(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid", str_strip_whitespace=True)
 
     report_id: str = Field(default="rep-1", min_length=1, max_length=128)
+    schema_version: str = Field(default="1.0", min_length=1, max_length=32)
     version: int = Field(default=1, ge=1)
+    superseded: bool = Field(default=False)
     incident_id: str = Field(default="", max_length=128)
     investigation_id: str = Field(default="", max_length=128)
     summary: str = Field(..., min_length=1, max_length=4096)
@@ -276,6 +280,7 @@ class InvestigationState(BaseModel):
     report: RCAReport | None = Field(default=None)
     report_versions: list[RCAReport] = Field(default_factory=list)
     reviews: list[HumanReviewFeedback] = Field(default_factory=list)
+    review_cycles_used: int = Field(default=0, ge=0)
     failure_reason: str | None = Field(default=None, max_length=2048)
     checkpoint_thread_id: str | None = Field(default=None, min_length=1, max_length=128)
     started_at: datetime | None = Field(default=None)

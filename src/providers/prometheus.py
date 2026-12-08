@@ -95,6 +95,7 @@ class PrometheusProvider:
                     is_observed=True,
                     summary=f"Metric {metric_name} = {latest_val} ({len(values)} samples)",
                     snippet=snippet,
+                    redacted=True,
                     attributes=metric_labels,
                     provenance=EvidenceProvenance(
                         provider=self.provider_type,

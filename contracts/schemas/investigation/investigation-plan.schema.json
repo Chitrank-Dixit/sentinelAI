@@ -1,0 +1,104 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://sentinelai.local/schemas/v1/investigation/investigation-plan.schema.json",
+  "$defs": {
+    "EvidenceSourceType": {
+      "description": "Normalized telemetry and investigation signal types.",
+      "enum": [
+        "log",
+        "metric",
+        "trace",
+        "deployment",
+        "service_health",
+        "investigation_observation"
+      ],
+      "title": "EvidenceSourceType",
+      "type": "string"
+    },
+    "PlannedAction": {
+      "additionalProperties": false,
+      "description": "Individual planned query/investigator action inside an InvestigationPlan.",
+      "properties": {
+        "provider": {
+          "$ref": "#/$defs/ProviderType"
+        },
+        "signal_type": {
+          "$ref": "#/$defs/EvidenceSourceType"
+        },
+        "target_services": {
+          "items": {
+            "type": "string"
+          },
+          "minItems": 1,
+          "title": "Target Services",
+          "type": "array"
+        },
+        "reason": {
+          "maxLength": 512,
+          "minLength": 1,
+          "title": "Reason",
+          "type": "string"
+        }
+      },
+      "required": [
+        "provider",
+        "signal_type",
+        "target_services",
+        "reason"
+      ],
+      "title": "PlannedAction",
+      "type": "object"
+    },
+    "ProviderType": {
+      "description": "Supported Grafana LGTM observability providers.",
+      "enum": [
+        "loki",
+        "prometheus",
+        "tempo"
+      ],
+      "title": "ProviderType",
+      "type": "string"
+    }
+  },
+  "additionalProperties": false,
+  "description": "Structured plan created before gathering observability evidence.",
+  "properties": {
+    "incident_category": {
+      "maxLength": 128,
+      "minLength": 1,
+      "title": "Incident Category",
+      "type": "string"
+    },
+    "objectives": {
+      "items": {
+        "type": "string"
+      },
+      "maxItems": 20,
+      "minItems": 1,
+      "title": "Objectives",
+      "type": "array"
+    },
+    "target_providers": {
+      "items": {
+        "$ref": "#/$defs/ProviderType"
+      },
+      "minItems": 1,
+      "title": "Target Providers",
+      "type": "array"
+    },
+    "actions": {
+      "items": {
+        "$ref": "#/$defs/PlannedAction"
+      },
+      "title": "Actions",
+      "type": "array"
+    }
+  },
+  "required": [
+    "incident_category",
+    "objectives",
+    "target_providers"
+  ],
+  "title": "InvestigationPlan",
+  "type": "object"
+}

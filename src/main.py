@@ -6,9 +6,13 @@ from uuid import uuid4
 
 import uvicorn
 from fastapi import FastAPI
+from fastapi.responses import JSONResponse
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
+from src.api.errors import is_spec008_path, register_spec008_error_handlers
+from src.api.idempotency import IdempotencyStore
 from src.api.routes import router
+from src.api.spec008_routes import api_v1_router, internal_v1_router, spec008_probe_router
 from src.config import AppConfig
 from src.engine.runner import InvestigationRunner
 from src.llm.client import DeterministicMockModelClient, ModelClient
@@ -16,7 +20,117 @@ from src.logging_config import configure_logging, reset_correlation_id, set_corr
 from src.persistence.database import DatabaseManager, SqlStoreBundle
 from src.persistence.memory import InMemoryStoreBundle
 from src.providers.registry import ProviderRegistry
+from src.schemas.api import ApiErrorBody, ApiErrorResponse, ApiMeta
 from src.schemas.integrations import ModelProviderView
+
+
+class _RequestLimitExceeded(BaseException):
+    def __init__(self, status_code: int, code: str, message: str) -> None:
+        super().__init__(message)
+        self.status_code = status_code
+        self.code = code
+        self.message = message
+
+
+class RequestLimitsMiddleware:
+    """Pure ASGI middleware enforcing SPEC-008 §14.4 body, query, and media type limits."""
+
+    def __init__(self, app: ASGIApp, max_body_bytes: int, max_query_bytes: int) -> None:
+        self.app = app
+        self.max_body_bytes = max_body_bytes
+        self.max_query_bytes = max_query_bytes
+
+    async def _send_error(
+        self, scope: Scope, send: Send, status_code: int, code: str, message: str
+    ) -> None:
+        state = scope.get("state", {})
+        req_id = state.get("request_id", "req-unknown")
+        corr_id = state.get("correlation_id", req_id)
+        payload = ApiErrorResponse(
+            error=ApiErrorBody(code=code, message=message, retryable=False),
+            meta=ApiMeta(request_id=req_id, correlation_id=corr_id),
+        )
+        resp = JSONResponse(status_code=status_code, content=payload.model_dump(mode="json"))
+        await resp(scope, _noop_receive, send)
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http" or not is_spec008_path(scope.get("path", "")):
+            await self.app(scope, receive, send)
+            return
+
+        if len(scope.get("query_string", b"")) > self.max_query_bytes:
+            await self._send_error(
+                scope, send, 400, "query_too_large", "Query string exceeds maximum allowed size."
+            )
+            return
+
+        headers = {
+            k.decode("latin-1").lower(): v.decode("latin-1").strip()
+            for k, v in scope.get("headers", [])
+        }
+        method = scope.get("method", "GET").upper()
+        content_type = headers.get("content-type", "")
+        media_type = content_type.split(";", 1)[0].strip().lower()
+
+        if method in {"POST", "PUT", "PATCH"} and media_type and media_type != "application/json":
+            await self._send_error(
+                scope,
+                send,
+                415,
+                "unsupported_media_type",
+                "Content-Type must be application/json.",
+            )
+            return
+
+        content_length = headers.get("content-length")
+        if content_length is not None:
+            try:
+                if int(content_length) > self.max_body_bytes:
+                    await self._send_error(
+                        scope,
+                        send,
+                        413,
+                        "payload_too_large",
+                        "Request body exceeds maximum allowed size.",
+                    )
+                    return
+            except ValueError:
+                pass
+
+        total_bytes = 0
+        response_started = False
+
+        async def limited_receive() -> Message:
+            nonlocal total_bytes
+            msg = await receive()
+            if msg["type"] == "http.request":
+                chunk = msg.get("body", b"")
+                total_bytes += len(chunk)
+                if total_bytes > self.max_body_bytes:
+                    raise _RequestLimitExceeded(
+                        413, "payload_too_large", "Request body exceeds maximum allowed size."
+                    )
+                if total_bytes > 0 and method in {"POST", "PUT", "PATCH"} and not media_type:
+                    raise _RequestLimitExceeded(
+                        415, "unsupported_media_type", "Content-Type must be application/json."
+                    )
+            return msg
+
+        async def tracked_send(message: Message) -> None:
+            nonlocal response_started
+            if message["type"] == "http.response.start":
+                response_started = True
+            await send(message)
+
+        try:
+            await self.app(scope, limited_receive, tracked_send)
+        except _RequestLimitExceeded as exc:
+            if not response_started:
+                await self._send_error(scope, send, exc.status_code, exc.code, exc.message)
+
+
+async def _noop_receive() -> Message:
+    return {"type": "http.request", "body": b"", "more_body": False}
 
 
 class CorrelationIdMiddleware:
@@ -31,17 +145,25 @@ class CorrelationIdMiddleware:
             return
 
         headers = {k.lower(): v for k, v in scope.get("headers", [])}
-        raw_id = headers.get(b"x-correlation-id") or headers.get(b"x-request-id")
-        corr_id = (
-            raw_id.decode("latin-1").strip()
-            if raw_id and raw_id.strip()
+        raw_req_id = headers.get(b"x-request-id")
+        raw_corr_id = headers.get(b"x-correlation-id")
+        req_id = (
+            raw_req_id.decode("latin-1").strip()
+            if raw_req_id and raw_req_id.strip()
             else f"req-{uuid4().hex[:12]}"
         )
+        corr_id = (
+            raw_corr_id.decode("latin-1").strip() if raw_corr_id and raw_corr_id.strip() else req_id
+        )
+        scope.setdefault("state", {})
+        scope["state"]["request_id"] = req_id
+        scope["state"]["correlation_id"] = corr_id
         token = set_correlation_id(corr_id)
 
         async def send_with_correlation(message: Message) -> None:
             if message["type"] == "http.response.start":
                 resp_headers = list(message.get("headers", []))
+                resp_headers.append((b"x-request-id", req_id.encode("latin-1")))
                 resp_headers.append((b"x-correlation-id", corr_id.encode("latin-1")))
                 message = {**message, "headers": resp_headers}
             await send(message)
@@ -94,6 +216,7 @@ def create_app(
         app.state.providers = resolved_providers
         app.state.model_client = resolved_model
         app.state.model_config_view = initial_model_view
+        app.state.idempotency_store = IdempotencyStore()
         app.state.runner = InvestigationRunner(
             store=resolved_stores.investigations,
             providers=resolved_providers,
@@ -115,8 +238,17 @@ def create_app(
         version=resolved_config.version,
         lifespan=lifespan,
     )
+    register_spec008_error_handlers(app)
+    app.add_middleware(
+        RequestLimitsMiddleware,
+        max_body_bytes=resolved_config.max_request_body_bytes,
+        max_query_bytes=resolved_config.max_query_bytes,
+    )
     app.add_middleware(CorrelationIdMiddleware)
     app.include_router(router)
+    app.include_router(spec008_probe_router)
+    app.include_router(api_v1_router)
+    app.include_router(internal_v1_router)
     return app
 
 

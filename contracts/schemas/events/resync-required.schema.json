@@ -1,0 +1,24 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://sentinelai.local/schemas/v1/events/resync-required.schema.json",
+  "additionalProperties": false,
+  "description": "Payload for SSE resync_required event when retention expires (SPEC-008 \u00a711.7).",
+  "properties": {
+    "reason": {
+      "const": "retention_expired",
+      "default": "retention_expired",
+      "title": "Reason",
+      "type": "string"
+    },
+    "latest_sequence_id": {
+      "minimum": 0,
+      "title": "Latest Sequence Id",
+      "type": "integer"
+    }
+  },
+  "required": [
+    "latest_sequence_id"
+  ],
+  "title": "ResyncRequiredPayload",
+  "type": "object"
+}

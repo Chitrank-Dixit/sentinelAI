@@ -120,10 +120,14 @@ def build_investigation_graph(
         errors_this_iter = 0
 
         if queries_to_run:
+            if on_checkpoint is not None:
+                await on_checkpoint(inv, InvestigationEventType.INVESTIGATOR_STARTED)
             started_at = datetime.now(UTC)
             t0 = time.monotonic()
             results = await providers.query_all(queries_to_run)
             duration_ms = (time.monotonic() - t0) * 1000.0
+            if on_checkpoint is not None:
+                await on_checkpoint(inv, InvestigationEventType.INVESTIGATOR_COMPLETED)
 
             for res in results:
                 new_executions.append(
@@ -192,6 +196,9 @@ def build_investigation_graph(
             )
 
         inv = inv.model_copy(update={"hypotheses": hypotheses, "iteration_history": history})
+        inv = await _checkpoint(
+            inv, "evaluate_hypotheses", InvestigationEventType.HYPOTHESIS_GENERATED
+        )
         event_type = (
             InvestigationEventType.ADDITIONAL_EVIDENCE_REQUIRED
             if can_continue
@@ -221,10 +228,11 @@ def build_investigation_graph(
         )
         final_step = "inconclusive" if report.inconclusive else "completed"
         usage = model.drain_usage()
+        prior_versions = [r.model_copy(update={"superseded": True}) for r in inv.report_versions]
         inv = inv.model_copy(
             update={
                 "report": report,
-                "report_versions": [*inv.report_versions, report],
+                "report_versions": [*prior_versions, report],
                 "model_usage": [*inv.model_usage, *usage],
                 "status": final_status,
                 "current_step": final_step,

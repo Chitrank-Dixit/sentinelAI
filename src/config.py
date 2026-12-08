@@ -26,6 +26,7 @@ class ExecutionLimits(BaseModel):
     max_evidence_items: int = Field(default=100, ge=1, le=1000)
     max_snippet_chars: int = Field(default=2000, ge=128, le=16384)
     provider_timeout_seconds: float = Field(default=10.0, gt=0.1, le=120.0)
+    max_review_cycles: int = Field(default=3, ge=1, le=20)
 
 
 class ModelConfig(BaseModel):
@@ -109,6 +110,10 @@ class AppConfig(BaseSettings):
     log_level: str = Field(default="INFO")
     event_queue_maxsize: int = Field(default=128, ge=8, le=4096)
     event_history_maxsize: int = Field(default=256, ge=16, le=4096)
+    max_request_body_bytes: int = Field(default=1_048_576, ge=1024, le=16_777_216)
+    max_query_bytes: int = Field(default=4096, ge=256, le=32768)
+    sse_heartbeat_seconds: float = Field(default=15.0, gt=0.1, le=300.0)
+    sse_max_lifetime_seconds: float = Field(default=1800.0, gt=1.0, le=86400.0)
     internal_token: SecretStr | None = Field(default=None)
     redact_patterns: list[str] = Field(default_factory=list)
     database: DatabaseConfig = Field(default_factory=DatabaseConfig)

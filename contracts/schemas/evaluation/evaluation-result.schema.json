@@ -1,0 +1,79 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://sentinelai.local/schemas/v1/evaluation/evaluation-result.schema.json",
+  "$defs": {
+    "EvaluationMetrics": {
+      "additionalProperties": false,
+      "description": "Quantitative quality metrics for a single scenario run.",
+      "properties": {
+        "evidence_recall": {
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "title": "Evidence Recall",
+          "type": "number"
+        },
+        "keyword_match_ratio": {
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "title": "Keyword Match Ratio",
+          "type": "number"
+        },
+        "status_matched": {
+          "title": "Status Matched",
+          "type": "boolean"
+        },
+        "inconclusive_matched": {
+          "title": "Inconclusive Matched",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "evidence_recall",
+        "keyword_match_ratio",
+        "status_matched",
+        "inconclusive_matched"
+      ],
+      "title": "EvaluationMetrics",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "description": "Outcome of running a SyntheticScenario through the investigation engine.",
+  "properties": {
+    "scenario_id": {
+      "title": "Scenario Id",
+      "type": "string"
+    },
+    "investigation_id": {
+      "title": "Investigation Id",
+      "type": "string"
+    },
+    "passed": {
+      "title": "Passed",
+      "type": "boolean"
+    },
+    "metrics": {
+      "$ref": "#/$defs/EvaluationMetrics"
+    },
+    "notes": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Notes",
+      "type": "array"
+    },
+    "evaluated_at": {
+      "format": "date-time",
+      "title": "Evaluated At",
+      "type": "string"
+    }
+  },
+  "required": [
+    "scenario_id",
+    "investigation_id",
+    "passed",
+    "metrics"
+  ],
+  "title": "EvaluationResult",
+  "type": "object"
+}

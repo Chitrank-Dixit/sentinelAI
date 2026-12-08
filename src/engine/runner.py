@@ -23,6 +23,7 @@ from src.persistence.protocols import (
     ServiceStore,
 )
 from src.providers.registry import ProviderRegistry
+from src.schemas.api import InternalDispatchRequest, InvestigationFeedbackRecord
 from src.schemas.audit import AuditActionType, AuditEvent
 from src.schemas.incident import (
     CreateInvestigationRequest,
@@ -76,6 +77,8 @@ class InvestigationRunner:
         self._subscribers: dict[str, list[asyncio.Queue[InvestigationEvent]]] = {}
         self._event_history: dict[str, deque[InvestigationEvent]] = {}
         self._sequence_counters: dict[str, int] = {}
+        self._dispatch_hashes: dict[str, str] = {}
+        self._feedback: dict[str, list[InvestigationFeedbackRecord]] = {}
 
     def subscribe(self, investigation_id: str) -> asyncio.Queue[InvestigationEvent]:
         """Register a bounded event queue for SSE streaming."""
@@ -97,6 +100,24 @@ class InvestigationRunner:
         if not history:
             return []
         return [ev for ev in history if ev.sequence_id > last_sequence_id]
+
+    def check_event_retention(
+        self, investigation_id: str, last_sequence_id: int
+    ) -> tuple[list[InvestigationEvent], bool, int]:
+        """Return (replayed_events, retention_gap_detected, latest_sequence_id)."""
+        history = self._event_history.get(investigation_id)
+        latest_seq = self._sequence_counters.get(investigation_id, 0)
+        if not history:
+            gap = last_sequence_id > 0 and latest_seq > 0 and last_sequence_id < latest_seq
+            return [], gap, latest_seq
+        earliest_seq = history[0].sequence_id
+        if last_sequence_id > 0 and earliest_seq > 1 and last_sequence_id < earliest_seq - 1:
+            return [], True, history[-1].sequence_id
+        return (
+            [ev for ev in history if ev.sequence_id > last_sequence_id],
+            False,
+            history[-1].sequence_id,
+        )
 
     def _emit_event(
         self,
@@ -206,6 +227,74 @@ class InvestigationRunner:
         )
         self._launch_task(state)
         return state
+
+    async def dispatch_investigation(
+        self,
+        request: InternalDispatchRequest,
+    ) -> tuple[InvestigationState, bool]:
+        """Idempotently dispatch an investigation from Go Control Plane (SPEC-008 §8.3)."""
+        from src.api.idempotency import compute_payload_hash
+
+        payload_hash = compute_payload_hash(
+            request.model_dump(mode="json", exclude={"correlation_id", "idempotency_key"})
+        )
+        existing = await self._store.get(request.investigation_id)
+        if existing is not None:
+            prior_hash = self._dispatch_hashes.get(request.investigation_id)
+            if prior_hash is not None and prior_hash == payload_hash:
+                return existing, True
+            raise InvestigationConflictError(
+                f"Conflicting dispatch payload for investigation '{request.investigation_id}'"
+            )
+
+        self._dispatch_hashes[request.investigation_id] = payload_hash
+        state = await self.start_investigation(
+            CreateInvestigationRequest(
+                incident=request.incident,
+                investigation_id=request.investigation_id,
+            )
+        )
+        return state, False
+
+    async def submit_feedback(
+        self,
+        investigation_id: str,
+        feedback: InvestigationFeedbackRecord,
+    ) -> InvestigationFeedbackRecord:
+        """Record non-mutating evaluation feedback bound to an RCA report version."""
+        state = await self.get_investigation(investigation_id)
+        all_reports = list(state.report_versions)
+        if state.report is not None and all(
+            r.report_id != state.report.report_id for r in all_reports
+        ):
+            all_reports.append(state.report)
+        if not any(
+            r.report_id == feedback.report_id and r.version == feedback.report_version
+            for r in all_reports
+        ):
+            raise InvestigationNotFoundError(
+                f"Report '{feedback.report_id}' v{feedback.report_version} not found "
+                f"for investigation '{investigation_id}'"
+            )
+        self._feedback.setdefault(investigation_id, []).append(feedback)
+        await self._record_audit(
+            AuditActionType.REVIEW_SUBMITTED,
+            actor="reviewer",
+            resource_type="feedback",
+            resource_id=feedback.feedback_id,
+            details={
+                "investigation_id": investigation_id,
+                "report_id": feedback.report_id,
+                "report_version": str(feedback.report_version),
+                "category": feedback.category,
+                "rating": feedback.rating,
+            },
+        )
+        return feedback
+
+    def list_feedback(self, investigation_id: str) -> list[InvestigationFeedbackRecord]:
+        """Return recorded feedback items for an investigation."""
+        return list(self._feedback.get(investigation_id, []))
 
     async def get_investigation(self, investigation_id: str) -> InvestigationState:
         """Retrieve current investigation state or raise InvestigationNotFoundError."""
@@ -321,12 +410,33 @@ class InvestigationRunner:
             if (
                 review.idempotency_key is not None
                 and existing_review.idempotency_key == review.idempotency_key
-            ) or (
+            ):
+                if (
+                    existing_review.report_version != review.report_version
+                    or existing_review.reviewer != review.reviewer
+                    or existing_review.decision != review.decision
+                    or existing_review.comment != review.comment
+                ):
+                    raise InvestigationConflictError(
+                        f"Idempotency key '{review.idempotency_key}' already used with a "
+                        "different review payload"
+                    )
+                return state
+            if (
                 existing_review.report_version == review.report_version
                 and existing_review.reviewer == review.reviewer
                 and existing_review.decision == review.decision
             ):
                 return state
+
+        if (
+            review.decision == ReviewDecision.NEEDS_MORE_INVESTIGATION
+            and state.review_cycles_used >= self._limits.max_review_cycles
+        ):
+            raise InvestigationConflictError(
+                f"Maximum review cycles ({self._limits.max_review_cycles}) reached "
+                f"for investigation '{investigation_id}'"
+            )
 
         updated_report = (
             state.report.model_copy(update={"review_status": review.decision.value})
@@ -373,6 +483,7 @@ class InvestigationRunner:
                 update={
                     "status": InvestigationStatus.RUNNING,
                     "current_step": "reinvestigating",
+                    "review_cycles_used": state.review_cycles_used + 1,
                     "completed_at": None,
                     "updated_at": datetime.now(UTC),
                 }

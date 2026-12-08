@@ -91,6 +91,7 @@ class LokiProvider:
                         is_observed=True,
                         summary=f"Log entry from {labels.get('service', query.service)}",
                         snippet=line,
+                        redacted=True,
                         attributes=labels,
                         provenance=EvidenceProvenance(
                             provider=self.provider_type,

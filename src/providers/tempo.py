@@ -94,6 +94,7 @@ class TempoProvider:
                     is_observed=True,
                     summary=f"Trace {trace_id} ({root_name}, {duration_ms}ms)",
                     snippet=snippet,
+                    redacted=True,
                     attributes={
                         "trace_id": trace_id,
                         "root_operation": root_name,
