@@ -1002,6 +1002,7 @@ It must not contain the full evidence payload.
   "started_at": "2026-12-08T10:00:00Z",
   "updated_at": "2026-12-08T10:35:00Z",
   "completed_at": null,
+  "config_fingerprint": "optional-64-char-sha256-hex-non-secret-config-fingerprint",
   "limitations": [
     "Deployment integration is unavailable"
   ]

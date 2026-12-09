@@ -282,6 +282,12 @@ class InvestigationState(BaseModel):
     reviews: list[HumanReviewFeedback] = Field(default_factory=list)
     review_cycles_used: int = Field(default=0, ge=0)
     failure_reason: str | None = Field(default=None, max_length=2048)
+    config_fingerprint: str | None = Field(
+        default=None,
+        min_length=64,
+        max_length=64,
+        pattern=r"^[0-9a-f]{64}$",
+    )
     checkpoint_thread_id: str | None = Field(default=None, min_length=1, max_length=128)
     started_at: datetime | None = Field(default=None)
     completed_at: datetime | None = Field(default=None)

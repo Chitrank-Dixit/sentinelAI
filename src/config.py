@@ -1,10 +1,15 @@
 """Application configuration and execution guardrails for SentinelAI."""
 
+import hashlib
+import json
+import os
 from enum import StrEnum
-from urllib.parse import urlparse
+from pathlib import Path
+from typing import Any
+from urllib.parse import urlparse, urlunparse
 
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator, model_validator
-from pydantic_settings import BaseSettings, SettingsConfigDict
+from pydantic_settings import BaseSettings, PydanticBaseSettingsSource, SettingsConfigDict
 
 from src.url_guard import validate_provider_url
 
@@ -92,13 +97,27 @@ class ObservabilityConfig(BaseModel):
     )
 
 
+class AppEnvironment(StrEnum):
+    """Supported deployment environment profiles (SPEC-015 v1.1 §6.5)."""
+
+    DEVELOPMENT = "development"
+    TEST = "test"
+    EVALUATION = "evaluation"
+    STAGING = "staging"
+    PRODUCTION = "production"
+
+
 class DatabaseConfig(BaseModel):
-    """Database connection configuration supporting SQLite and PostgreSQL."""
+    """Database connection and bounded pool configuration (SPEC-015 §11.2)."""
 
     model_config = ConfigDict(frozen=True, extra="forbid", str_strip_whitespace=True)
 
     url: str = Field(default="sqlite+aiosqlite:///:memory:")
     echo: bool = Field(default=False)
+    pool_size: int = Field(default=5, ge=1, le=100)
+    max_overflow: int = Field(default=10, ge=0, le=100)
+    pool_timeout: float = Field(default=30.0, gt=0.0, le=300.0)
+    pool_recycle: int = Field(default=1800, ge=60, le=86400)
 
 
 class OtelProtocol(StrEnum):
@@ -157,8 +176,83 @@ class OtelConfig(BaseModel):
         return self
 
 
+class SecretFileSettingsSource(PydanticBaseSettingsSource):
+    """Loads SENTINEL_*_FILE secrets and rejects ambiguous dual-source config (SPEC-015 §15.3)."""
+
+    _PREFIX = "SENTINEL_"
+    _SUFFIX = "_FILE"
+
+    def get_field_value(self, field: Any, field_name: str) -> tuple[Any, str, bool]:
+        return None, field_name, False
+
+    def __call__(self) -> dict[str, Any]:
+        resolved: dict[str, Any] = {}
+        for env_key, raw_path in os.environ.items():
+            if not (env_key.startswith(self._PREFIX) and env_key.endswith(self._SUFFIX)):
+                continue
+            file_path_str = raw_path.strip()
+            if not file_path_str:
+                continue
+
+            direct_key = env_key[: -len(self._SUFFIX)]
+            direct_val = os.environ.get(direct_key, "")
+            if direct_val.strip():
+                raise ValueError(
+                    f"Ambiguous dual secret configuration: both '{direct_key}' and '{env_key}' are set"
+                )
+
+            secret_path = Path(file_path_str)
+            if not secret_path.exists():
+                raise ValueError(f"Secret file for '{env_key}' does not exist: '{secret_path}'")
+            if secret_path.is_dir():
+                raise ValueError(f"Secret path for '{env_key}' is a directory: '{secret_path}'")
+
+            secret_value = secret_path.read_text(encoding="utf-8").rstrip("\r\n")
+            if not secret_value:
+                raise ValueError(f"Secret file for '{env_key}' is empty: '{secret_path}'")
+
+            stripped = direct_key[len(self._PREFIX) :].lower()
+            parts = stripped.split("__")
+            cursor = resolved
+            for part in parts[:-1]:
+                nested = cursor.get(part)
+                if not isinstance(nested, dict):
+                    nested = {}
+                    cursor[part] = nested
+                cursor = nested
+            cursor[parts[-1]] = secret_value
+        return resolved
+
+
+def _strip_secret_file_keys(data: dict[str, Any]) -> dict[str, Any]:
+    """Remove nested *_file keys from env_settings output so extra='forbid' allows *_FILE."""
+    cleaned: dict[str, Any] = {}
+    for key, value in data.items():
+        if key.lower().endswith("_file"):
+            continue
+        if isinstance(value, dict):
+            cleaned[key] = _strip_secret_file_keys(value)
+        else:
+            cleaned[key] = value
+    return cleaned
+
+
+class _FilteredEnvSettingsSource(PydanticBaseSettingsSource):
+    """Wraps EnvSettingsSource while stripping *_file keys handled by SecretFileSettingsSource."""
+
+    def __init__(self, inner: PydanticBaseSettingsSource) -> None:
+        super().__init__(inner.settings_cls)
+        self._inner = inner
+
+    def get_field_value(self, field: Any, field_name: str) -> tuple[Any, str, bool]:
+        return self._inner.get_field_value(field, field_name)
+
+    def __call__(self) -> dict[str, Any]:
+        return _strip_secret_file_keys(self._inner())
+
+
 class AppConfig(BaseSettings):
-    """Top-level application settings loaded from environment variables."""
+    """Top-level application settings loaded from environment variables and *_FILE secrets."""
 
     model_config = SettingsConfigDict(
         env_prefix="SENTINEL_",
@@ -166,7 +260,7 @@ class AppConfig(BaseSettings):
         extra="forbid",
     )
 
-    app_env: str = Field(default="development")
+    app_env: AppEnvironment = Field(default=AppEnvironment.DEVELOPMENT)
     version: str = Field(default="0.2.0")
     build_id: str = Field(default="spec-002-local")
     host: str = Field(default="0.0.0.0")
@@ -209,6 +303,30 @@ class AppConfig(BaseSettings):
     observability: ObservabilityConfig = Field(default_factory=ObservabilityConfig)
     otel: OtelConfig = Field(default_factory=OtelConfig)
 
+    @classmethod
+    def settings_customise_sources(
+        cls,
+        settings_cls: type[BaseSettings],
+        init_settings: PydanticBaseSettingsSource,
+        env_settings: PydanticBaseSettingsSource,
+        dotenv_settings: PydanticBaseSettingsSource,
+        file_secret_settings: PydanticBaseSettingsSource,
+    ) -> tuple[PydanticBaseSettingsSource, ...]:
+        return (
+            init_settings,
+            SecretFileSettingsSource(settings_cls),
+            _FilteredEnvSettingsSource(env_settings),
+            dotenv_settings,
+            file_secret_settings,
+        )
+
+    @field_validator("app_env", mode="before")
+    @classmethod
+    def normalize_app_env(cls, v: object) -> object:
+        if isinstance(v, str):
+            return v.strip().lower()
+        return v
+
     @field_validator("internal_token", "encryption_key", "admin_password_hash", mode="before")
     @classmethod
     def normalize_empty_internal_token(cls, v: object) -> object:
@@ -219,12 +337,12 @@ class AppConfig(BaseSettings):
     @property
     def is_auth_required(self) -> bool:
         """Return True when public authentication must be enforced."""
-        return self.auth_enabled or self.app_env.lower() != "development"
+        return self.auth_enabled or self.app_env != AppEnvironment.DEVELOPMENT
 
     @model_validator(mode="after")
     def validate_non_dev_security(self) -> "AppConfig":
         """Fail closed when running outside development without required security keys."""
-        if self.app_env.lower() != "development":
+        if self.app_env != AppEnvironment.DEVELOPMENT:
             if self.internal_token is None:
                 raise ValueError(
                     "SENTINEL_INTERNAL_TOKEN is required when app_env != 'development'"
@@ -234,3 +352,53 @@ class AppConfig(BaseSettings):
                     "SENTINEL_ENCRYPTION_KEY is required when app_env != 'development'"
                 )
         return self
+
+
+def _sanitize_for_fingerprint(value: object) -> object:
+    if isinstance(value, SecretStr):
+        return None
+    if isinstance(value, BaseModel):
+        result: dict[str, object] = {}
+        for field_name in sorted(type(value).model_fields):
+            field_val = getattr(value, field_name)
+            if isinstance(field_val, SecretStr):
+                continue
+            if isinstance(field_val, dict) and any(
+                isinstance(v, SecretStr) for v in field_val.values()
+            ):
+                result[field_name] = sorted(field_val.keys())
+                continue
+            result[field_name] = _sanitize_for_fingerprint(field_val)
+        return result
+    if isinstance(value, dict):
+        return {
+            str(k): _sanitize_for_fingerprint(v)
+            for k, v in sorted(value.items())
+            if not isinstance(v, SecretStr)
+        }
+    if isinstance(value, (list, tuple)):
+        return [_sanitize_for_fingerprint(item) for item in value]
+    if isinstance(value, StrEnum):
+        return value.value
+    return value
+
+
+def _redact_db_url(url: str) -> str:
+    parsed = urlparse(url)
+    if parsed.password is not None:
+        netloc = f"{parsed.username or ''}:***@{parsed.hostname or ''}"
+        if parsed.port:
+            netloc = f"{netloc}:{parsed.port}"
+        return urlunparse(parsed._replace(netloc=netloc))
+    return url
+
+
+def compute_config_fingerprint(config: AppConfig) -> str:
+    """Compute a deterministic SHA-256 fingerprint excluding all secrets (SPEC-015 §18.5)."""
+    sanitized = _sanitize_for_fingerprint(config)
+    assert isinstance(sanitized, dict)
+    db_section = sanitized.get("database")
+    if isinstance(db_section, dict) and "url" in db_section:
+        db_section["url"] = _redact_db_url(str(db_section["url"]))
+    canonical = json.dumps(sanitized, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()

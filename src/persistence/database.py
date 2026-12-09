@@ -35,9 +35,29 @@ from src.security.crypto import SecretCipher
 class DatabaseManager:
     """Manages async SQLAlchemy engine lifecycle and schema initialization."""
 
-    def __init__(self, database_url: str, echo: bool = False) -> None:
+    def __init__(
+        self,
+        database_url: str,
+        echo: bool = False,
+        *,
+        pool_size: int = 5,
+        max_overflow: int = 10,
+        pool_timeout: float = 30.0,
+        pool_recycle: int = 1800,
+    ) -> None:
         self._url = database_url
-        self._engine: AsyncEngine = create_async_engine(database_url, echo=echo)
+        engine_kwargs: dict[str, object] = {"echo": echo}
+        if not database_url.startswith("sqlite"):
+            engine_kwargs.update(
+                {
+                    "pool_size": pool_size,
+                    "max_overflow": max_overflow,
+                    "pool_timeout": pool_timeout,
+                    "pool_recycle": pool_recycle,
+                    "pool_pre_ping": True,
+                }
+            )
+        self._engine: AsyncEngine = create_async_engine(database_url, **engine_kwargs)
         self._session_factory = async_sessionmaker(
             self._engine, expire_on_commit=False, class_=AsyncSession
         )

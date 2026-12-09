@@ -69,6 +69,7 @@ class InvestigationRunner:
         incident_store: IncidentStore | None = None,
         service_store: ServiceStore | None = None,
         audit_store: AuditStore | None = None,
+        config_fingerprint: str | None = None,
     ) -> None:
         self._store = store
         self._providers = providers
@@ -79,6 +80,7 @@ class InvestigationRunner:
         self._incident_store = incident_store
         self._service_store = service_store
         self._audit_store = audit_store
+        self._config_fingerprint = config_fingerprint
         self._tasks: dict[str, asyncio.Task[None]] = {}
         self._cancel_events: dict[str, asyncio.Event] = {}
         self._subscribers: dict[str, list[asyncio.Queue[InvestigationEvent]]] = {}
@@ -216,6 +218,7 @@ class InvestigationRunner:
             incident=incident_ctx,
             status=InvestigationStatus.PENDING,
             current_step="initialized",
+            config_fingerprint=self._config_fingerprint,
         )
         await self._store.save(state)
         self._emit_event(

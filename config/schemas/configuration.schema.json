@@ -1,0 +1,640 @@
+{
+  "$defs": {
+    "AppEnvironment": {
+      "description": "Supported deployment environment profiles (SPEC-015 v1.1 \u00a76.5).",
+      "enum": [
+        "development",
+        "test",
+        "evaluation",
+        "staging",
+        "production"
+      ],
+      "title": "AppEnvironment",
+      "type": "string"
+    },
+    "DatabaseConfig": {
+      "additionalProperties": false,
+      "description": "Database connection and bounded pool configuration (SPEC-015 \u00a711.2).",
+      "properties": {
+        "url": {
+          "default": "sqlite+aiosqlite:///:memory:",
+          "title": "Url",
+          "type": "string"
+        },
+        "echo": {
+          "default": false,
+          "title": "Echo",
+          "type": "boolean"
+        },
+        "pool_size": {
+          "default": 5,
+          "maximum": 100,
+          "minimum": 1,
+          "title": "Pool Size",
+          "type": "integer"
+        },
+        "max_overflow": {
+          "default": 10,
+          "maximum": 100,
+          "minimum": 0,
+          "title": "Max Overflow",
+          "type": "integer"
+        },
+        "pool_timeout": {
+          "default": 30.0,
+          "exclusiveMinimum": 0.0,
+          "maximum": 300.0,
+          "title": "Pool Timeout",
+          "type": "number"
+        },
+        "pool_recycle": {
+          "default": 1800,
+          "maximum": 86400,
+          "minimum": 60,
+          "title": "Pool Recycle",
+          "type": "integer"
+        }
+      },
+      "title": "DatabaseConfig",
+      "type": "object"
+    },
+    "ExecutionLimits": {
+      "additionalProperties": false,
+      "description": "Runtime execution guardrails enforced per investigation (SPEC-001 \u00a76.7, SPEC-002).",
+      "properties": {
+        "max_duration_seconds": {
+          "default": 120.0,
+          "exclusiveMinimum": 0.0,
+          "maximum": 3600.0,
+          "title": "Max Duration Seconds",
+          "type": "number"
+        },
+        "max_iterations": {
+          "default": 5,
+          "maximum": 25,
+          "minimum": 1,
+          "title": "Max Iterations",
+          "type": "integer"
+        },
+        "max_tool_calls": {
+          "default": 20,
+          "maximum": 200,
+          "minimum": 1,
+          "title": "Max Tool Calls",
+          "type": "integer"
+        },
+        "max_evidence_items": {
+          "default": 100,
+          "maximum": 1000,
+          "minimum": 1,
+          "title": "Max Evidence Items",
+          "type": "integer"
+        },
+        "max_snippet_chars": {
+          "default": 2000,
+          "maximum": 16384,
+          "minimum": 128,
+          "title": "Max Snippet Chars",
+          "type": "integer"
+        },
+        "provider_timeout_seconds": {
+          "default": 10.0,
+          "exclusiveMinimum": 0.1,
+          "maximum": 120.0,
+          "title": "Provider Timeout Seconds",
+          "type": "number"
+        },
+        "max_review_cycles": {
+          "default": 3,
+          "maximum": 20,
+          "minimum": 1,
+          "title": "Max Review Cycles",
+          "type": "integer"
+        },
+        "max_response_bytes": {
+          "default": 5242880,
+          "maximum": 52428800,
+          "minimum": 1024,
+          "title": "Max Response Bytes",
+          "type": "integer"
+        },
+        "min_prometheus_step_seconds": {
+          "default": 15,
+          "maximum": 3600,
+          "minimum": 1,
+          "title": "Min Prometheus Step Seconds",
+          "type": "integer"
+        },
+        "max_tempo_spans": {
+          "default": 100,
+          "maximum": 1000,
+          "minimum": 1,
+          "title": "Max Tempo Spans",
+          "type": "integer"
+        },
+        "max_provider_retries": {
+          "default": 2,
+          "maximum": 5,
+          "minimum": 0,
+          "title": "Max Provider Retries",
+          "type": "integer"
+        }
+      },
+      "title": "ExecutionLimits",
+      "type": "object"
+    },
+    "ModelConfig": {
+      "additionalProperties": false,
+      "description": "Configurable LLM provider settings (SPEC-001 \u00a76.5, SPEC-002 FR-140).",
+      "properties": {
+        "provider": {
+          "$ref": "#/$defs/ModelProviderType",
+          "default": "mock"
+        },
+        "model_name": {
+          "default": "mock-sre-v1",
+          "minLength": 1,
+          "title": "Model Name",
+          "type": "string"
+        },
+        "base_url": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Base Url"
+        },
+        "api_key": {
+          "anyOf": [
+            {
+              "format": "password",
+              "type": "string",
+              "writeOnly": true
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Api Key"
+        },
+        "temperature": {
+          "default": 0.0,
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "title": "Temperature",
+          "type": "number"
+        },
+        "max_tokens": {
+          "default": 2048,
+          "maximum": 32768,
+          "minimum": 128,
+          "title": "Max Tokens",
+          "type": "integer"
+        }
+      },
+      "title": "ModelConfig",
+      "type": "object"
+    },
+    "ModelProviderType": {
+      "description": "Supported LLM backend provider types.",
+      "enum": [
+        "mock",
+        "openai_compatible",
+        "ollama",
+        "anthropic"
+      ],
+      "title": "ModelProviderType",
+      "type": "string"
+    },
+    "ObservabilityConfig": {
+      "additionalProperties": false,
+      "description": "Configuration for Grafana LGTM observability providers.",
+      "properties": {
+        "loki": {
+          "$ref": "#/$defs/ProviderEndpointConfig"
+        },
+        "prometheus": {
+          "$ref": "#/$defs/ProviderEndpointConfig"
+        },
+        "tempo": {
+          "$ref": "#/$defs/ProviderEndpointConfig"
+        }
+      },
+      "title": "ObservabilityConfig",
+      "type": "object"
+    },
+    "OtelConfig": {
+      "additionalProperties": false,
+      "description": "Internal OpenTelemetry configuration (SPEC-014 \u00a75.3, \u00a715.1, \u00a716).",
+      "properties": {
+        "enabled": {
+          "default": false,
+          "description": "Enable OTLP trace/metric export. Defaults to false for Profile A/dev.",
+          "title": "Enabled",
+          "type": "boolean"
+        },
+        "service_name": {
+          "default": "sentinelai-engine",
+          "maxLength": 64,
+          "minLength": 1,
+          "title": "Service Name",
+          "type": "string"
+        },
+        "service_namespace": {
+          "default": "sentinelai-internal",
+          "description": "Isolates SentinelAI internal telemetry from customer target telemetry.",
+          "maxLength": 64,
+          "minLength": 1,
+          "title": "Service Namespace",
+          "type": "string"
+        },
+        "otlp_endpoint": {
+          "default": "http://otel-collector:4317",
+          "maxLength": 512,
+          "minLength": 1,
+          "title": "Otlp Endpoint",
+          "type": "string"
+        },
+        "otlp_protocol": {
+          "$ref": "#/$defs/OtelProtocol",
+          "default": "grpc"
+        },
+        "sample_rate": {
+          "default": 1.0,
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "title": "Sample Rate",
+          "type": "number"
+        },
+        "max_queue_size": {
+          "default": 2048,
+          "maximum": 65536,
+          "minimum": 64,
+          "title": "Max Queue Size",
+          "type": "integer"
+        },
+        "max_export_batch_size": {
+          "default": 512,
+          "maximum": 8192,
+          "minimum": 16,
+          "title": "Max Export Batch Size",
+          "type": "integer"
+        },
+        "export_timeout_ms": {
+          "default": 5000,
+          "maximum": 60000,
+          "minimum": 500,
+          "title": "Export Timeout Ms",
+          "type": "integer"
+        },
+        "schedule_delay_ms": {
+          "default": 5000,
+          "maximum": 60000,
+          "minimum": 250,
+          "title": "Schedule Delay Ms",
+          "type": "integer"
+        },
+        "metric_export_interval_ms": {
+          "default": 15000,
+          "maximum": 300000,
+          "minimum": 1000,
+          "title": "Metric Export Interval Ms",
+          "type": "integer"
+        },
+        "prometheus_metrics_enabled": {
+          "default": true,
+          "title": "Prometheus Metrics Enabled",
+          "type": "boolean"
+        }
+      },
+      "title": "OtelConfig",
+      "type": "object"
+    },
+    "OtelProtocol": {
+      "description": "Supported OTLP transport protocols.",
+      "enum": [
+        "grpc",
+        "http/protobuf"
+      ],
+      "title": "OtelProtocol",
+      "type": "string"
+    },
+    "ProviderEndpointConfig": {
+      "additionalProperties": false,
+      "description": "Configuration for a single observability provider endpoint.",
+      "properties": {
+        "enabled": {
+          "default": false,
+          "title": "Enabled",
+          "type": "boolean"
+        },
+        "base_url": {
+          "default": "http://localhost:3100",
+          "title": "Base Url",
+          "type": "string"
+        },
+        "auth_header": {
+          "anyOf": [
+            {
+              "maxLength": 64,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Auth Header"
+        },
+        "auth_token": {
+          "anyOf": [
+            {
+              "format": "password",
+              "type": "string",
+              "writeOnly": true
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Auth Token"
+        },
+        "max_results_per_query": {
+          "default": 50,
+          "maximum": 500,
+          "minimum": 1,
+          "title": "Max Results Per Query",
+          "type": "integer"
+        }
+      },
+      "title": "ProviderEndpointConfig",
+      "type": "object"
+    },
+    "StartupRecoveryMode": {
+      "description": "Policy for reconciling stale RUNNING investigations after an ungraceful crash.",
+      "enum": [
+        "resume",
+        "pause"
+      ],
+      "title": "StartupRecoveryMode",
+      "type": "string"
+    }
+  },
+  "additionalProperties": false,
+  "description": "Top-level application settings loaded from environment variables and *_FILE secrets.",
+  "properties": {
+    "app_env": {
+      "$ref": "#/$defs/AppEnvironment",
+      "default": "development"
+    },
+    "version": {
+      "default": "0.2.0",
+      "title": "Version",
+      "type": "string"
+    },
+    "build_id": {
+      "default": "spec-002-local",
+      "title": "Build Id",
+      "type": "string"
+    },
+    "host": {
+      "default": "0.0.0.0",
+      "title": "Host",
+      "type": "string"
+    },
+    "port": {
+      "default": 8000,
+      "maximum": 65535,
+      "minimum": 1,
+      "title": "Port",
+      "type": "integer"
+    },
+    "log_level": {
+      "default": "INFO",
+      "title": "Log Level",
+      "type": "string"
+    },
+    "event_queue_maxsize": {
+      "default": 128,
+      "maximum": 4096,
+      "minimum": 8,
+      "title": "Event Queue Maxsize",
+      "type": "integer"
+    },
+    "event_history_maxsize": {
+      "default": 256,
+      "maximum": 4096,
+      "minimum": 16,
+      "title": "Event History Maxsize",
+      "type": "integer"
+    },
+    "max_request_body_bytes": {
+      "default": 1048576,
+      "maximum": 16777216,
+      "minimum": 1024,
+      "title": "Max Request Body Bytes",
+      "type": "integer"
+    },
+    "max_query_bytes": {
+      "default": 4096,
+      "maximum": 32768,
+      "minimum": 256,
+      "title": "Max Query Bytes",
+      "type": "integer"
+    },
+    "sse_heartbeat_seconds": {
+      "default": 15.0,
+      "exclusiveMinimum": 0.1,
+      "maximum": 300.0,
+      "title": "Sse Heartbeat Seconds",
+      "type": "number"
+    },
+    "sse_max_lifetime_seconds": {
+      "default": 1800.0,
+      "exclusiveMinimum": 1.0,
+      "maximum": 86400.0,
+      "title": "Sse Max Lifetime Seconds",
+      "type": "number"
+    },
+    "cors_origins": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Cors Origins",
+      "type": "array"
+    },
+    "auth_enabled": {
+      "default": false,
+      "title": "Auth Enabled",
+      "type": "boolean"
+    },
+    "admin_username": {
+      "default": "admin",
+      "maxLength": 64,
+      "minLength": 1,
+      "title": "Admin Username",
+      "type": "string"
+    },
+    "admin_password_hash": {
+      "anyOf": [
+        {
+          "format": "password",
+          "type": "string",
+          "writeOnly": true
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Admin Password Hash"
+    },
+    "session_cookie_name": {
+      "default": "sentinel_session",
+      "maxLength": 64,
+      "minLength": 1,
+      "title": "Session Cookie Name",
+      "type": "string"
+    },
+    "session_idle_timeout_seconds": {
+      "default": 1800,
+      "maximum": 86400,
+      "minimum": 60,
+      "title": "Session Idle Timeout Seconds",
+      "type": "integer"
+    },
+    "session_absolute_lifetime_seconds": {
+      "default": 43200,
+      "maximum": 604800,
+      "minimum": 300,
+      "title": "Session Absolute Lifetime Seconds",
+      "type": "integer"
+    },
+    "cookie_secure": {
+      "default": false,
+      "title": "Cookie Secure",
+      "type": "boolean"
+    },
+    "encryption_key": {
+      "anyOf": [
+        {
+          "format": "password",
+          "type": "string",
+          "writeOnly": true
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Encryption Key"
+    },
+    "encryption_key_id": {
+      "default": "v1",
+      "maxLength": 32,
+      "minLength": 1,
+      "title": "Encryption Key Id",
+      "type": "string"
+    },
+    "SENTINEL_ENCRYPTION_KEYS": {
+      "additionalProperties": {
+        "format": "password",
+        "type": "string",
+        "writeOnly": true
+      },
+      "title": "Sentinel Encryption Keys",
+      "type": "object"
+    },
+    "startup_recovery_mode": {
+      "$ref": "#/$defs/StartupRecoveryMode",
+      "default": "resume"
+    },
+    "shutdown_grace_seconds": {
+      "default": 25.0,
+      "exclusiveMinimum": 0.0,
+      "maximum": 300.0,
+      "title": "Shutdown Grace Seconds",
+      "type": "number"
+    },
+    "max_sse_connections": {
+      "default": 10,
+      "maximum": 200,
+      "minimum": 1,
+      "title": "Max Sse Connections",
+      "type": "integer"
+    },
+    "max_concurrent_investigations": {
+      "default": 4,
+      "maximum": 64,
+      "minimum": 1,
+      "title": "Max Concurrent Investigations",
+      "type": "integer"
+    },
+    "max_concurrent_provider_requests": {
+      "default": 4,
+      "maximum": 32,
+      "minimum": 1,
+      "title": "Max Concurrent Provider Requests",
+      "type": "integer"
+    },
+    "rate_limit_auth_per_minute": {
+      "default": 10,
+      "maximum": 1000,
+      "minimum": 1,
+      "title": "Rate Limit Auth Per Minute",
+      "type": "integer"
+    },
+    "rate_limit_mutation_per_minute": {
+      "default": 60,
+      "maximum": 10000,
+      "minimum": 1,
+      "title": "Rate Limit Mutation Per Minute",
+      "type": "integer"
+    },
+    "internal_token": {
+      "anyOf": [
+        {
+          "format": "password",
+          "type": "string",
+          "writeOnly": true
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Internal Token"
+    },
+    "redact_patterns": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Redact Patterns",
+      "type": "array"
+    },
+    "database": {
+      "$ref": "#/$defs/DatabaseConfig"
+    },
+    "limits": {
+      "$ref": "#/$defs/ExecutionLimits"
+    },
+    "model": {
+      "$ref": "#/$defs/ModelConfig"
+    },
+    "observability": {
+      "$ref": "#/$defs/ObservabilityConfig"
+    },
+    "otel": {
+      "$ref": "#/$defs/OtelConfig"
+    }
+  },
+  "title": "AppConfig",
+  "type": "object"
+}

@@ -19,7 +19,7 @@ from src.api.idempotency import IdempotencyStore
 from src.api.rate_limit import RateLimitMiddleware
 from src.api.routes import router
 from src.api.spec008_routes import api_v1_router, internal_v1_router, spec008_probe_router
-from src.config import AppConfig
+from src.config import AppConfig, compute_config_fingerprint
 from src.engine.runner import InvestigationRunner
 from src.llm.client import DeterministicMockModelClient, ModelClient
 from src.logging_config import (
@@ -320,9 +320,14 @@ def create_app(
         db_manager = DatabaseManager(
             resolved_config.database.url,
             echo=resolved_config.database.echo,
+            pool_size=resolved_config.database.pool_size,
+            max_overflow=resolved_config.database.max_overflow,
+            pool_timeout=resolved_config.database.pool_timeout,
+            pool_recycle=resolved_config.database.pool_recycle,
         )
         resolved_stores = SqlStoreBundle(db_manager, cipher=cipher)
 
+    config_fingerprint = compute_config_fingerprint(resolved_config)
     resolved_providers = providers or ProviderRegistry.from_config(
         resolved_config, deployment_store=resolved_stores.deployments
     )
@@ -354,6 +359,7 @@ def create_app(
         app.state.shutting_down = False
         app.state.migration_ready = True
         app.state.telemetry = resolved_telemetry
+        app.state.config_fingerprint = config_fingerprint
         app.state.runner = InvestigationRunner(
             store=resolved_stores.investigations,
             providers=resolved_providers,
@@ -364,6 +370,7 @@ def create_app(
             incident_store=resolved_stores.incidents,
             service_store=resolved_stores.services,
             audit_store=resolved_stores.audit,
+            config_fingerprint=config_fingerprint,
         )
         await app.state.runner.recover_interrupted(mode=resolved_config.startup_recovery_mode)
         yield
