@@ -7,6 +7,7 @@ from typing import TypedDict
 
 from langgraph.graph import END, START, StateGraph
 from langgraph.graph.state import CompiledStateGraph
+from opentelemetry.trace import Status, StatusCode
 
 from src.engine.guardrails import ExecutionBudgetTracker
 from src.engine.investigators import build_service_query
@@ -20,6 +21,7 @@ from src.schemas.investigation import (
     ToolExecutionRecord,
 )
 from src.schemas.service import ServiceRecord
+from src.telemetry import get_telemetry
 
 CheckpointCallback = Callable[[InvestigationState, InvestigationEventType], Awaitable[None]]
 
@@ -244,12 +246,43 @@ def build_investigation_graph(
             await on_checkpoint(inv, InvestigationEventType.REPORT_GENERATED)
         return {**graph_state, "investigation": inv, "needs_more_evidence": False}
 
+    def _instrument_node(
+        stage_name: str,
+        fn: Callable[[GraphState], Awaitable[GraphState]],
+    ) -> Callable[[GraphState], Awaitable[GraphState]]:
+        async def _wrapped(graph_state: GraphState) -> GraphState:
+            telemetry = get_telemetry()
+            inv = graph_state["investigation"]
+            t0 = time.monotonic()
+            outcome = "success"
+            with telemetry.tracer.start_as_current_span(f"langgraph.node.{stage_name}") as span:
+                span.set_attribute("investigation_id", inv.investigation_id)
+                span.set_attribute("workflow.stage", stage_name)
+                span.set_attribute("iteration", inv.iteration)
+                try:
+                    return await fn(graph_state)
+                except Exception as exc:
+                    outcome = "error"
+                    span.record_exception(exc)
+                    span.set_status(Status(StatusCode.ERROR, type(exc).__name__))
+                    raise
+                finally:
+                    telemetry.metrics.record_stage_duration(
+                        stage_name, outcome, time.monotonic() - t0
+                    )
+
+        return _wrapped
+
     workflow = StateGraph(GraphState)
-    workflow.add_node("classify_incident", classify_incident)
-    workflow.add_node("plan_investigation", plan_investigation)
-    workflow.add_node("gather_evidence", gather_evidence)
-    workflow.add_node("evaluate_hypotheses", evaluate_hypotheses)
-    workflow.add_node("synthesize_report", synthesize_report)
+    workflow.add_node("classify_incident", _instrument_node("classify_incident", classify_incident))
+    workflow.add_node(
+        "plan_investigation", _instrument_node("plan_investigation", plan_investigation)
+    )
+    workflow.add_node("gather_evidence", _instrument_node("gather_evidence", gather_evidence))
+    workflow.add_node(
+        "evaluate_hypotheses", _instrument_node("evaluate_hypotheses", evaluate_hypotheses)
+    )
+    workflow.add_node("synthesize_report", _instrument_node("synthesize_report", synthesize_report))
 
     workflow.add_edge(START, "classify_incident")
     workflow.add_edge("classify_incident", "plan_investigation")

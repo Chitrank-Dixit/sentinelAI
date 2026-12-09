@@ -2,9 +2,13 @@
 
 import asyncio
 import contextlib
+import time
 from collections import deque
 from datetime import UTC, datetime
 from uuid import uuid4
+
+from opentelemetry import context as otel_context
+from opentelemetry.trace import Status, StatusCode
 
 from src.config import ExecutionLimits
 from src.engine.graph import build_investigation_graph
@@ -16,6 +20,7 @@ from src.engine.guardrails import (
     validate_investigation_transition,
 )
 from src.llm.client import ModelClient
+from src.logging_config import reset_log_context, set_log_context
 from src.persistence.protocols import (
     AuditStore,
     IncidentStore,
@@ -39,6 +44,7 @@ from src.schemas.investigation import (
     InvestigationStatus,
 )
 from src.schemas.ops import RecoveryReport, StartupRecoveryMode
+from src.telemetry import get_telemetry
 
 
 class InvestigationNotFoundError(KeyError):
@@ -580,6 +586,7 @@ class InvestigationRunner:
                     state.current_step,
                     "Recovered interrupted investigation on startup",
                 )
+                get_telemetry().metrics.record_checkpoint("recover")
                 self._launch_task(state)
                 resumed_ids.append(state.investigation_id)
 
@@ -646,7 +653,8 @@ class InvestigationRunner:
             return
         cancel_event = asyncio.Event()
         self._cancel_events[state.investigation_id] = cancel_event
-        task = asyncio.create_task(self._execute(state, cancel_event))
+        otel_carrier = get_telemetry().inject_context()
+        task = asyncio.create_task(self._execute(state, cancel_event, otel_carrier=otel_carrier))
         self._tasks[state.investigation_id] = task
 
     async def _load_service_lookup(self) -> dict[str, object]:
@@ -656,9 +664,21 @@ class InvestigationRunner:
         return {svc.name: svc for svc in services}
 
     async def _execute(
-        self, initial_state: InvestigationState, cancel_event: asyncio.Event
+        self,
+        initial_state: InvestigationState,
+        cancel_event: asyncio.Event,
+        *,
+        otel_carrier: dict[str, str] | None = None,
     ) -> None:
         inv_id = initial_state.investigation_id
+        telemetry = get_telemetry()
+        parent_ctx = telemetry.extract_context(otel_carrier or {})
+        ctx_token = otel_context.attach(parent_ctx)
+        log_tokens = set_log_context(
+            incident_id=initial_state.incident.incident_id,
+            investigation_id=inv_id,
+        )
+        t_start = time.monotonic()
         now = datetime.now(UTC)
         running_state = initial_state.model_copy(
             update={
@@ -668,6 +688,8 @@ class InvestigationRunner:
             }
         )
         await self._store.save(running_state)
+        telemetry.metrics.record_investigation_transition(running_state.status.value)
+        telemetry.metrics.update_active_investigations(1, running_state.status.value)
         self._emit_event(
             inv_id,
             InvestigationEventType.INVESTIGATION_STARTED,
@@ -688,6 +710,7 @@ class InvestigationRunner:
             event_type: InvestigationEventType,
         ) -> None:
             await self._store.save(checkpoint_state)
+            telemetry.metrics.record_checkpoint("save")
             self._emit_event(
                 inv_id,
                 event_type,
@@ -705,58 +728,84 @@ class InvestigationRunner:
         )
 
         try:
-            final_graph_state = await graph.ainvoke(
-                {
-                    "investigation": running_state,
-                    "category": running_state.plan.incident_category if running_state.plan else "",
-                    "needs_more_evidence": False,
-                }
-            )
-            final_inv = final_graph_state["investigation"]
-            self._emit_event(
-                inv_id,
-                InvestigationEventType.INVESTIGATION_COMPLETED,
-                final_inv.status,
-                final_inv.current_step,
-            )
-        except (InvestigationCancelledError, asyncio.CancelledError):
-            current = await self._store.get(inv_id) or running_state
-            now = datetime.now(UTC)
-            cancelled = current.model_copy(
-                update={
-                    "status": InvestigationStatus.CANCELLED,
-                    "current_step": "cancelled",
-                    "completed_at": now,
-                    "updated_at": now,
-                }
-            )
-            await self._store.save(cancelled)
-            self._emit_event(
-                inv_id,
-                InvestigationEventType.INVESTIGATION_CANCELLED,
-                cancelled.status,
-                cancelled.current_step,
-            )
-        except Exception as exc:
-            current = await self._store.get(inv_id) or running_state
-            now = datetime.now(UTC)
-            failed = current.model_copy(
-                update={
-                    "status": InvestigationStatus.FAILED,
-                    "current_step": "failed",
-                    "failure_reason": str(exc)[:2048],
-                    "completed_at": now,
-                    "updated_at": now,
-                }
-            )
-            await self._store.save(failed)
-            self._emit_event(
-                inv_id,
-                InvestigationEventType.INVESTIGATION_FAILED,
-                failed.status,
-                failed.current_step,
-                str(exc),
-            )
+            with telemetry.tracer.start_as_current_span("investigation.execute") as span:
+                span.set_attribute("investigation_id", inv_id)
+                span.set_attribute("incident_id", initial_state.incident.incident_id)
+                try:
+                    final_graph_state = await graph.ainvoke(
+                        {
+                            "investigation": running_state,
+                            "category": running_state.plan.incident_category
+                            if running_state.plan
+                            else "",
+                            "needs_more_evidence": False,
+                        }
+                    )
+                    final_inv = final_graph_state["investigation"]
+                    telemetry.metrics.record_investigation_transition(final_inv.status.value)
+                    telemetry.metrics.record_investigation_duration(
+                        final_inv.status.value,
+                        time.monotonic() - t_start,
+                    )
+                    self._emit_event(
+                        inv_id,
+                        InvestigationEventType.INVESTIGATION_COMPLETED,
+                        final_inv.status,
+                        final_inv.current_step,
+                    )
+                except (InvestigationCancelledError, asyncio.CancelledError):
+                    current = await self._store.get(inv_id) or running_state
+                    now = datetime.now(UTC)
+                    cancelled = current.model_copy(
+                        update={
+                            "status": InvestigationStatus.CANCELLED,
+                            "current_step": "cancelled",
+                            "completed_at": now,
+                            "updated_at": now,
+                        }
+                    )
+                    await self._store.save(cancelled)
+                    telemetry.metrics.record_investigation_transition(cancelled.status.value)
+                    telemetry.metrics.record_investigation_duration(
+                        cancelled.status.value,
+                        time.monotonic() - t_start,
+                    )
+                    self._emit_event(
+                        inv_id,
+                        InvestigationEventType.INVESTIGATION_CANCELLED,
+                        cancelled.status,
+                        cancelled.current_step,
+                    )
+                except Exception as exc:
+                    span.record_exception(exc)
+                    span.set_status(Status(StatusCode.ERROR, type(exc).__name__))
+                    current = await self._store.get(inv_id) or running_state
+                    now = datetime.now(UTC)
+                    failed = current.model_copy(
+                        update={
+                            "status": InvestigationStatus.FAILED,
+                            "current_step": "failed",
+                            "failure_reason": str(exc)[:2048],
+                            "completed_at": now,
+                            "updated_at": now,
+                        }
+                    )
+                    await self._store.save(failed)
+                    telemetry.metrics.record_investigation_transition(failed.status.value)
+                    telemetry.metrics.record_investigation_duration(
+                        failed.status.value,
+                        time.monotonic() - t_start,
+                    )
+                    self._emit_event(
+                        inv_id,
+                        InvestigationEventType.INVESTIGATION_FAILED,
+                        failed.status,
+                        failed.current_step,
+                        str(exc),
+                    )
         finally:
+            telemetry.metrics.update_active_investigations(-1, running_state.status.value)
+            reset_log_context(log_tokens)
+            otel_context.detach(ctx_token)
             self._tasks.pop(inv_id, None)
             self._cancel_events.pop(inv_id, None)

@@ -1,0 +1,26 @@
+{
+  "uid": "sentinel-investigations",
+  "title": "SentinelAI Investigation Operations",
+  "schemaVersion": 39,
+  "version": 1,
+  "panels": [
+    {
+      "id": 1,
+      "title": "Investigation Lifecycle Transitions (All States)",
+      "type": "timeseries",
+      "targets": [{"expr": "sum(rate(sentinel_investigations_transitions_total[5m])) by (status)"}]
+    },
+    {
+      "id": 2,
+      "title": "Active Investigations (Running / Waiting / Paused)",
+      "type": "timeseries",
+      "targets": [{"expr": "sum(sentinel_investigations_active) by (status)"}]
+    },
+    {
+      "id": 3,
+      "title": "Investigation Duration p95 by Terminal Outcome (s)",
+      "type": "timeseries",
+      "targets": [{"expr": "histogram_quantile(0.95, sum(rate(sentinel_investigations_duration_seconds_bucket[5m])) by (le, outcome))"}]
+    }
+  ]
+}

@@ -3,6 +3,8 @@
 import asyncio
 import time
 
+from opentelemetry.trace import Status, StatusCode
+
 from src.config import AppConfig, ProviderEndpointConfig
 from src.persistence.protocols import DeploymentStore
 from src.providers.base import ObservabilityProvider
@@ -17,6 +19,7 @@ from src.schemas.integrations import (
     ProviderCapabilities,
     ProviderConnectivityResult,
 )
+from src.telemetry import get_telemetry
 
 
 def _build_provider(
@@ -218,8 +221,15 @@ class ProviderRegistry:
         """Execute queries concurrently, isolating unconfigured or failing providers."""
 
         async def _run_one(q: ProviderQuery) -> ProviderQueryResult:
+            telemetry = get_telemetry()
+            t0 = time.monotonic()
             provider = self._providers.get(q.provider)
             if provider is None:
+                telemetry.metrics.record_provider_query(
+                    provider=q.provider.value,
+                    result="error",
+                    duration_seconds=time.monotonic() - t0,
+                )
                 return ProviderQueryResult(
                     provider=q.provider,
                     error=ProviderError(
@@ -229,7 +239,37 @@ class ProviderRegistry:
                         retryable=False,
                     ),
                 )
-            return await provider.query(q)
+            with telemetry.tracer.start_as_current_span("provider.query") as span:
+                span.set_attribute("provider.type", q.provider.value)
+                result_cat = "error"
+                try:
+                    res = await provider.query(q)
+                    if res.error is not None:
+                        code = res.error.error_code.lower()
+                        if "timeout" in code:
+                            result_cat = "timeout"
+                        elif "auth" in code or "401" in code or "403" in code:
+                            result_cat = "auth_error"
+                        elif "rate" in code or "429" in code:
+                            result_cat = "rate_limited"
+                        else:
+                            result_cat = "error"
+                    elif res.items:
+                        result_cat = "data"
+                    else:
+                        result_cat = "empty"
+                    span.set_attribute("provider.result", result_cat)
+                    return res
+                except Exception as exc:
+                    span.record_exception(exc)
+                    span.set_status(Status(StatusCode.ERROR, type(exc).__name__))
+                    raise
+                finally:
+                    telemetry.metrics.record_provider_query(
+                        provider=q.provider.value,
+                        result=result_cat,
+                        duration_seconds=time.monotonic() - t0,
+                    )
 
         raw_results = await asyncio.gather(*(_run_one(q) for q in queries), return_exceptions=True)
         normalized: list[ProviderQueryResult] = []

@@ -1,0 +1,26 @@
+{
+  "uid": "sentinel-backend-api",
+  "title": "SentinelAI API and Backend",
+  "schemaVersion": 39,
+  "version": 1,
+  "panels": [
+    {
+      "id": 1,
+      "title": "HTTP Request Rate by Route",
+      "type": "timeseries",
+      "targets": [{"expr": "sum(rate(sentinel_http_server_requests_total[5m])) by (http_route, http_request_method)"}]
+    },
+    {
+      "id": 2,
+      "title": "HTTP Latency p95 by Route (s)",
+      "type": "timeseries",
+      "targets": [{"expr": "histogram_quantile(0.95, sum(rate(sentinel_http_server_request_duration_seconds_bucket[5m])) by (le, http_route))"}]
+    },
+    {
+      "id": 3,
+      "title": "Observability Provider Queries by Result",
+      "type": "timeseries",
+      "targets": [{"expr": "sum(rate(sentinel_provider_queries_total[5m])) by (provider, result)"}]
+    }
+  ]
+}

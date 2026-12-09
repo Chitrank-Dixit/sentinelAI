@@ -1,5 +1,6 @@
 """FastAPI application factory and Uvicorn entrypoint for SentinelAI."""
 
+import time
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from uuid import uuid4
@@ -8,6 +9,8 @@ import uvicorn
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
+from opentelemetry import context as otel_context
+from opentelemetry.trace import SpanKind, Status, StatusCode
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from src.api.auth_routes import auth_router
@@ -19,7 +22,13 @@ from src.api.spec008_routes import api_v1_router, internal_v1_router, spec008_pr
 from src.config import AppConfig
 from src.engine.runner import InvestigationRunner
 from src.llm.client import DeterministicMockModelClient, ModelClient
-from src.logging_config import configure_logging, reset_correlation_id, set_correlation_id
+from src.logging_config import (
+    configure_logging,
+    reset_correlation_id,
+    reset_log_context,
+    set_correlation_id,
+    set_log_context,
+)
 from src.persistence.database import DatabaseManager, SqlStoreBundle
 from src.persistence.memory import InMemoryStoreBundle
 from src.providers.registry import ProviderRegistry
@@ -27,6 +36,7 @@ from src.schemas.api import ApiErrorBody, ApiErrorResponse, ApiMeta
 from src.schemas.integrations import ModelProviderView
 from src.security.auth import SessionStore
 from src.security.crypto import SecretCipher
+from src.telemetry import TelemetryRuntime, init_telemetry
 
 
 class _RequestLimitExceeded(BaseException):
@@ -200,10 +210,72 @@ class CorrelationIdMiddleware:
                 message = {**message, "headers": resp_headers}
             await send(message)
 
+        log_tokens = set_log_context(request_id=req_id)
         try:
             await self.app(scope, receive, send_with_correlation)
         finally:
+            reset_log_context(log_tokens)
             reset_correlation_id(token)
+
+
+class TelemetryMiddleware:
+    """Pure ASGI middleware for W3C traceparent extraction and bounded HTTP metrics (SPEC-014)."""
+
+    def __init__(self, app: ASGIApp, telemetry: TelemetryRuntime) -> None:
+        self.app = app
+        self.telemetry = telemetry
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+
+        method = scope.get("method", "GET").upper()
+        headers = {
+            k.decode("latin-1").lower(): v.decode("latin-1").strip()
+            for k, v in scope.get("headers", [])
+        }
+        parent_ctx = self.telemetry.extract_context(headers)
+        status_code = 500
+        t0 = time.monotonic()
+
+        self.telemetry.metrics.http_active.add(1, {"http.request.method": method})
+        token = otel_context.attach(parent_ctx)
+        try:
+            with self.telemetry.tracer.start_as_current_span(
+                f"HTTP {method}",
+                kind=SpanKind.SERVER,
+            ) as span:
+                span.set_attribute("http.request.method", method)
+
+                async def tracked_send(message: Message) -> None:
+                    nonlocal status_code
+                    if message["type"] == "http.response.start":
+                        status_code = int(message.get("status", 500))
+                    await send(message)
+
+                try:
+                    await self.app(scope, receive, tracked_send)
+                except Exception as exc:
+                    span.record_exception(exc)
+                    span.set_status(Status(StatusCode.ERROR, type(exc).__name__))
+                    raise
+                finally:
+                    route_obj = scope.get("route")
+                    route_path = getattr(route_obj, "path", None) or "unmatched"
+                    span.set_attribute("http.route", route_path)
+                    span.set_attribute("http.response.status_code", status_code)
+                    if status_code >= 500:
+                        span.set_status(Status(StatusCode.ERROR, f"HTTP {status_code}"))
+                    self.telemetry.metrics.record_http_request(
+                        method=method,
+                        route=route_path,
+                        status_code=status_code,
+                        duration_seconds=time.monotonic() - t0,
+                    )
+        finally:
+            self.telemetry.metrics.http_active.add(-1, {"http.request.method": method})
+            otel_context.detach(token)
 
 
 def create_app(
@@ -211,10 +283,20 @@ def create_app(
     stores: InMemoryStoreBundle | SqlStoreBundle | None = None,
     providers: ProviderRegistry | None = None,
     model: ModelClient | None = None,
+    telemetry: TelemetryRuntime | None = None,
 ) -> FastAPI:
     """Create and wire the FastAPI application."""
     resolved_config = config or AppConfig()
-    configure_logging(resolved_config.log_level)
+    configure_logging(
+        resolved_config.log_level,
+        service_name=resolved_config.otel.service_name,
+        service_version=resolved_config.version,
+        environment=resolved_config.app_env,
+    )
+    resolved_telemetry = telemetry or init_telemetry(
+        resolved_config,
+        use_prometheus_reader=True,
+    )
 
     previous_keys = {
         k: v.get_secret_value() for k, v in resolved_config.encryption_previous_keys.items()
@@ -271,6 +353,7 @@ def create_app(
         )
         app.state.shutting_down = False
         app.state.migration_ready = True
+        app.state.telemetry = resolved_telemetry
         app.state.runner = InvestigationRunner(
             store=resolved_stores.investigations,
             providers=resolved_providers,
@@ -286,6 +369,7 @@ def create_app(
         yield
         app.state.shutting_down = True
         await app.state.runner.shutdown(grace_seconds=resolved_config.shutdown_grace_seconds)
+        resolved_telemetry.shutdown()
         if db_manager is not None:
             await db_manager.close()
 
@@ -307,6 +391,7 @@ def create_app(
     )
     app.add_middleware(SecurityHeadersMiddleware)
     app.add_middleware(CorrelationIdMiddleware)
+    app.add_middleware(TelemetryMiddleware, telemetry=resolved_telemetry)
     app.add_middleware(
         CORSMiddleware,
         allow_origins=resolved_config.cors_origins,
@@ -322,8 +407,8 @@ def create_app(
             "X-Correlation-ID",
         ],
     )
-    app.include_router(router)
     app.include_router(spec008_probe_router)
+    app.include_router(router)
     app.include_router(auth_router)
     app.include_router(api_v1_router)
     app.include_router(internal_v1_router)

@@ -9,6 +9,7 @@ from uuid import uuid4
 
 from fastapi import APIRouter, Depends, Header, Query, Request, Response, status
 from fastapi.responses import JSONResponse, PlainTextResponse, StreamingResponse
+from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
 
 from src.api.errors import ApiError, build_api_meta
 from src.api.idempotency import IdempotencyStore, compute_payload_hash
@@ -209,6 +210,15 @@ async def readiness_readyz(request: Request) -> JSONResponse:
 async def public_api_v1_health(request: Request) -> JSONResponse:
     """Public API readiness probe (unauthenticated, 200 or 503)."""
     return await _build_readiness_response(request)
+
+
+@spec008_probe_router.get("/metrics")
+async def prometheus_metrics(request: Request) -> Response:
+    """Prometheus text exposition endpoint for internal metrics (SPEC-014 §7)."""
+    cfg = request.app.state.config
+    if not cfg.otel.prometheus_metrics_enabled:
+        return Response(status_code=status.HTTP_404_NOT_FOUND)
+    return Response(content=generate_latest(), media_type=CONTENT_TYPE_LATEST)
 
 
 @spec008_probe_router.get("/ready", response_model=HealthCheckResponse)

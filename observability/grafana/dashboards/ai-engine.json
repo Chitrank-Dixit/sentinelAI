@@ -1,0 +1,38 @@
+{
+  "uid": "sentinel-ai-engine",
+  "title": "SentinelAI AI Engine",
+  "schemaVersion": 39,
+  "version": 1,
+  "panels": [
+    {
+      "id": 1,
+      "title": "LangGraph Stage Duration p95 (s)",
+      "type": "timeseries",
+      "targets": [{"expr": "histogram_quantile(0.95, sum(rate(sentinel_investigations_stage_duration_seconds_bucket[5m])) by (le, stage))"}]
+    },
+    {
+      "id": 2,
+      "title": "Model Invocation Latency p95 (s)",
+      "type": "timeseries",
+      "targets": [{"expr": "histogram_quantile(0.95, sum(rate(sentinel_model_invocation_duration_seconds_bucket[5m])) by (le, provider, model))"}]
+    },
+    {
+      "id": 3,
+      "title": "Model Errors & Timeouts",
+      "type": "timeseries",
+      "targets": [{"expr": "sum(rate(sentinel_model_invocations_total{outcome!=\"success\"}[5m])) by (provider, outcome)"}]
+    },
+    {
+      "id": 4,
+      "title": "Token Usage Rate",
+      "type": "timeseries",
+      "targets": [{"expr": "sum(rate(sentinel_model_tokens_total[5m])) by (provider, model, token_type)"}]
+    },
+    {
+      "id": 5,
+      "title": "Checkpoint Save & Recovery Operations",
+      "type": "timeseries",
+      "targets": [{"expr": "sum(rate(sentinel_investigations_checkpoints_total[5m])) by (operation)"}]
+    }
+  ]
+}

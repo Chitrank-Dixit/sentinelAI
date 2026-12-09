@@ -13,6 +13,10 @@ services:
       - SENTINEL_INTERNAL_TOKEN=${SENTINEL_INTERNAL_TOKEN:-}
       - SENTINEL_ENCRYPTION_KEY=${SENTINEL_ENCRYPTION_KEY:-}
       - SENTINEL_STARTUP_RECOVERY_MODE=${SENTINEL_STARTUP_RECOVERY_MODE:-resume}
+      - SENTINEL_OTEL__ENABLED=${SENTINEL_OTEL__ENABLED:-false}
+      - SENTINEL_OTEL__OTLP_ENDPOINT=${SENTINEL_OTEL__OTLP_ENDPOINT:-http://otel-collector:4317}
+      - SENTINEL_OTEL__SERVICE_NAMESPACE=${SENTINEL_OTEL__SERVICE_NAMESPACE:-sentinelai-internal}
+      - SENTINEL_OTEL__SAMPLE_RATE=${SENTINEL_OTEL__SAMPLE_RATE:-1.0}
     extra_hosts:
       - "host.containers.internal:host-gateway"
     ports:
@@ -109,6 +113,8 @@ services:
     ports:
       - "127.0.0.1:9090:9090"
     volumes:
+      - ./observability/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro,Z
+      - ./observability/alerts/rules.yaml:/etc/prometheus/rules.yaml:ro,Z
       - sentinel_prometheus_data:/prometheus:Z
     security_opt:
       - "no-new-privileges:true"
@@ -143,6 +149,8 @@ services:
     ports:
       - "127.0.0.1:3001:3000"
     volumes:
+      - ./observability/grafana/provisioning:/etc/grafana/provisioning:ro,Z
+      - ./observability/grafana/dashboards:/var/lib/grafana/dashboards:ro,Z
       - sentinel_grafana_data:/var/lib/grafana:Z
     security_opt:
       - "no-new-privileges:true"
@@ -157,6 +165,9 @@ services:
   otel-collector:
     image: docker.io/otel/opentelemetry-collector-contrib:0.111.0
     profiles: ["observability", "full"]
+    command: ["--config=/etc/otelcol-contrib/config.yaml"]
+    volumes:
+      - ./observability/otel-collector/config.yaml:/etc/otelcol-contrib/config.yaml:ro,Z
     ports:
       - "127.0.0.1:4317:4317"
       - "127.0.0.1:4318:4318"

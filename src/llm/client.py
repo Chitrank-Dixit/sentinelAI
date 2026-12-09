@@ -8,6 +8,7 @@ from typing import Protocol, TypeVar, runtime_checkable
 import httpx
 from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_core.messages import HumanMessage, SystemMessage
+from opentelemetry.trace import Status, StatusCode
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from src.providers.redaction import redact_text
@@ -23,6 +24,7 @@ from src.schemas.investigation import (
     RCAReport,
     TimelineEvent,
 )
+from src.telemetry import get_telemetry
 
 
 class _ClassificationOutput(BaseModel):
@@ -88,15 +90,30 @@ class DeterministicMockModelClient:
         self._usage: list[ModelUsageRecord] = []
 
     def _record_usage(self, t0: float, tokens: int = 120) -> None:
+        duration_s = max(0.0, time.monotonic() - t0)
+        prompt_tokens = tokens // 2
+        completion_tokens = tokens // 2
         self._usage.append(
             ModelUsageRecord(
                 provider="mock",
                 model_name="mock-sre-v1",
-                prompt_tokens=tokens // 2,
-                completion_tokens=tokens // 2,
+                prompt_tokens=prompt_tokens,
+                completion_tokens=completion_tokens,
                 total_tokens=tokens,
-                latency_ms=(time.monotonic() - t0) * 1000.0,
+                latency_ms=duration_s * 1000.0,
             )
+        )
+        telemetry = get_telemetry()
+        with telemetry.tracer.start_as_current_span("model.invoke") as span:
+            span.set_attribute("gen_ai.system", "mock")
+            span.set_attribute("gen_ai.request.model", "mock-sre-v1")
+        telemetry.metrics.record_model_invocation(
+            provider="mock",
+            model="mock-sre-v1",
+            outcome="success",
+            duration_seconds=duration_s,
+            prompt_tokens=prompt_tokens,
+            completion_tokens=completion_tokens,
         )
 
     def drain_usage(self) -> list[ModelUsageRecord]:
@@ -344,24 +361,44 @@ class LangChainModelClient:
     ) -> _TModel:
         t0 = time.monotonic()
         structured = self._model.with_structured_output(schema)
+        telemetry = get_telemetry()
         last_exc: Exception | None = None
-        for attempt in range(self._max_retries + 1):
-            try:
-                raw = await structured.ainvoke(messages)
-                parsed = schema.model_validate(raw)
-                self._usage.append(
-                    ModelUsageRecord(
-                        provider="langchain",
-                        model_name=self._model_name,
-                        latency_ms=(time.monotonic() - t0) * 1000.0,
+        with telemetry.tracer.start_as_current_span("model.invoke") as span:
+            span.set_attribute("gen_ai.system", "langchain")
+            span.set_attribute("gen_ai.request.model", self._model_name)
+            for attempt in range(self._max_retries + 1):
+                try:
+                    raw = await structured.ainvoke(messages)
+                    parsed = schema.model_validate(raw)
+                    duration_s = max(0.0, time.monotonic() - t0)
+                    self._usage.append(
+                        ModelUsageRecord(
+                            provider="langchain",
+                            model_name=self._model_name,
+                            latency_ms=duration_s * 1000.0,
+                        )
                     )
-                )
-                return parsed
-            except Exception as exc:
-                last_exc = exc
-                if not self._is_transient_error(exc) or attempt >= self._max_retries:
-                    raise
-                await asyncio.sleep(self._retry_backoff_seconds * (2**attempt))
+                    telemetry.metrics.record_model_invocation(
+                        provider="langchain",
+                        model=self._model_name,
+                        outcome="success",
+                        duration_seconds=duration_s,
+                    )
+                    return parsed
+                except Exception as exc:
+                    last_exc = exc
+                    if not self._is_transient_error(exc) or attempt >= self._max_retries:
+                        span.record_exception(exc)
+                        span.set_status(Status(StatusCode.ERROR, type(exc).__name__))
+                        outcome = "timeout" if isinstance(exc, TimeoutError) else "error"
+                        telemetry.metrics.record_model_invocation(
+                            provider="langchain",
+                            model=self._model_name,
+                            outcome=outcome,
+                            duration_seconds=max(0.0, time.monotonic() - t0),
+                        )
+                        raise
+                    await asyncio.sleep(self._retry_backoff_seconds * (2**attempt))
         assert last_exc is not None
         raise last_exc
 

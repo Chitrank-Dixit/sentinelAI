@@ -1,0 +1,47 @@
+groups:
+  - name: sentinelai-internal-alerts
+    rules:
+      - alert: SentinelEngineDown
+        expr: up{job="sentinelai-engine"} == 0
+        for: 1m
+        labels:
+          severity: critical
+          category: service_outage
+        annotations:
+          summary: "SentinelAI Engine metrics target unreachable"
+
+      - alert: SentinelHighInvestigationFailureRate
+        expr: rate(sentinel_investigations_transitions_total{status="failed"}[5m]) > 0.1
+        for: 5m
+        labels:
+          severity: warning
+          category: investigation_failure
+        annotations:
+          summary: "Elevated SentinelAI investigation failure rate"
+
+      - alert: SentinelModelTimeoutSpike
+        expr: rate(sentinel_model_invocations_total{outcome="timeout"}[5m]) > 0.05
+        for: 5m
+        labels:
+          severity: warning
+          category: degraded_dependency
+        annotations:
+          summary: "Repeated model provider timeouts"
+
+      - alert: SentinelObservabilityProviderErrors
+        expr: rate(sentinel_provider_queries_total{result=~"error|timeout|auth_error"}[5m]) > 0.1
+        for: 5m
+        labels:
+          severity: warning
+          category: degraded_dependency
+        annotations:
+          summary: "External observability provider query failures"
+
+      - alert: SentinelOtelExportErrors
+        expr: rate(sentinel_telemetry_export_errors_total[5m]) > 0
+        for: 5m
+        labels:
+          severity: warning
+          category: telemetry_pipeline
+        annotations:
+          summary: "Internal OTel telemetry export failures"

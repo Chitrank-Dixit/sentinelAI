@@ -319,11 +319,11 @@ class TestInvestigationAPI:
                 break
             await asyncio.sleep(0.01)
 
-        metrics_resp = await api_client.get("/metrics")
+        metrics_resp = await api_client.get("/api/v1/metrics")
         assert metrics_resp.status_code == 200
-        m = metrics_resp.json()
+        m = metrics_resp.json()["data"]
         assert m["investigations_total"] >= 1
-        assert m["investigations_completed"] >= 1
+        assert "evaluations_total" in m
 
         audit_resp = await api_client.get("/v1/audit-events")
         assert audit_resp.status_code == 200

@@ -1,6 +1,7 @@
 """Application configuration and execution guardrails for SentinelAI."""
 
 from enum import StrEnum
+from urllib.parse import urlparse
 
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -100,6 +101,62 @@ class DatabaseConfig(BaseModel):
     echo: bool = Field(default=False)
 
 
+class OtelProtocol(StrEnum):
+    """Supported OTLP transport protocols."""
+
+    GRPC = "grpc"
+    HTTP_PROTOBUF = "http/protobuf"
+
+
+class OtelConfig(BaseModel):
+    """Internal OpenTelemetry configuration (SPEC-014 §5.3, §15.1, §16)."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid", str_strip_whitespace=True)
+
+    enabled: bool = Field(
+        default=False,
+        description="Enable OTLP trace/metric export. Defaults to false for Profile A/dev.",
+    )
+    service_name: str = Field(default="sentinelai-engine", min_length=1, max_length=64)
+    service_namespace: str = Field(
+        default="sentinelai-internal",
+        min_length=1,
+        max_length=64,
+        description="Isolates SentinelAI internal telemetry from customer target telemetry.",
+    )
+    otlp_endpoint: str = Field(
+        default="http://otel-collector:4317",
+        min_length=1,
+        max_length=512,
+    )
+    otlp_protocol: OtelProtocol = Field(default=OtelProtocol.GRPC)
+    sample_rate: float = Field(default=1.0, ge=0.0, le=1.0)
+    max_queue_size: int = Field(default=2048, ge=64, le=65536)
+    max_export_batch_size: int = Field(default=512, ge=16, le=8192)
+    export_timeout_ms: int = Field(default=5000, ge=500, le=60000)
+    schedule_delay_ms: int = Field(default=5000, ge=250, le=60000)
+    metric_export_interval_ms: int = Field(default=15000, ge=1000, le=300000)
+    prometheus_metrics_enabled: bool = Field(default=True)
+
+    @field_validator("otlp_endpoint")
+    @classmethod
+    def validate_otlp_endpoint(cls, v: str) -> str:
+        parsed = urlparse(v)
+        if parsed.scheme not in {"http", "https"} or not parsed.netloc:
+            raise ValueError("otlp_endpoint must be a valid http:// or https:// URL")
+        if parsed.query or parsed.fragment or parsed.username or parsed.password:
+            raise ValueError(
+                "otlp_endpoint must not contain credentials, query params, or fragments"
+            )
+        return v
+
+    @model_validator(mode="after")
+    def validate_batch_bounds(self) -> "OtelConfig":
+        if self.max_export_batch_size > self.max_queue_size:
+            raise ValueError("max_export_batch_size must be <= max_queue_size")
+        return self
+
+
 class AppConfig(BaseSettings):
     """Top-level application settings loaded from environment variables."""
 
@@ -150,6 +207,7 @@ class AppConfig(BaseSettings):
     limits: ExecutionLimits = Field(default_factory=ExecutionLimits)
     model: ModelConfig = Field(default_factory=ModelConfig)
     observability: ObservabilityConfig = Field(default_factory=ObservabilityConfig)
+    otel: OtelConfig = Field(default_factory=OtelConfig)
 
     @field_validator("internal_token", "encryption_key", "admin_password_hash", mode="before")
     @classmethod
